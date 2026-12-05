@@ -5,6 +5,8 @@ Wants=bluetooth.service
 
 [Service]
 Type=notify
+# /etc/brickd est créé par root : le démon doit pouvoir y écrire ses créations.
+ExecStartPre=+/bin/chown -R brickd:brickd /etc/brickd
 ExecStart=/usr/bin/brickd
 ExecReload=/bin/kill -HUP $MAINPID
 User=brickd

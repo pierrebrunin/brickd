@@ -293,6 +293,14 @@ fn install(brickd: Option<String>) -> Result<()> {
     let _ = sh("systemctl", &["reload", "dbus"]);
     std::fs::write("/etc/systemd/system/brickd.service", unit)?;
     std::fs::create_dir_all(paths::creations_dir())?;
+    // Le démon (utilisateur brickd) écrit les créations.
+    let dir = paths::config_dir();
+    if !sh("chown", &["-R", "brickd:brickd", &dir.to_string_lossy()])? {
+        bail!(
+            "{}",
+            trf!("chown de {} impossible", "cannot chown {}", dir.display())
+        );
+    }
     sh("systemctl", &["daemon-reload"])?;
     ui::ok(tr!("service installé", "service installed"));
     if let Ok(user) = std::env::var("SUDO_USER")
