@@ -86,7 +86,7 @@ fn describe(h: &ScannedHub) -> String {
     let kind = match (h.kind, h.bootloader) {
         (_, true) => tr!("hub LEGO en mode mise à jour", "LEGO hub in update mode").to_string(),
         (Some(HubKind::Pybricks), _) => match h.hardware {
-            Some(hw) => trf!("{} sous Pybricks", "{} running Pybricks", hw.info().label),
+            Some(hw) => trf!("{} sous Pybricks", "{} running Pybricks", hw.info().name()),
             None => tr!("hub sous Pybricks", "hub running Pybricks").to_string(),
         },
         (Some(k), _) => k.to_string(),
@@ -230,7 +230,7 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
             ui::warn(trf!(
                 "ce {} est sous Pybricks. Pour le pilote de référence, remettre le firmware LEGO (application LEGO Powered Up). Sinon, il faut y téléverser packaging/pybricks/brickd_hub.py",
                 "this {} runs Pybricks. For the reference driver, restore the LEGO firmware (LEGO Powered Up app). Otherwise, upload packaging/pybricks/brickd_hub.py to it",
-                hw.info().label
+                hw.info().name()
             ));
             if !ui::confirm(
                 tr!(
@@ -246,14 +246,14 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
         ui::info(trf!(
             "{} {} : connexion…",
             "{} {}: connecting…",
-            info.label,
+            info.name(),
             h.address
         ));
         if info.support == SupportLevel::Experimental {
             ui::warn(trf!(
                 "le pilote {} est expérimental (jamais vérifié sur ce matériel) : signaler tout problème",
                 "the {} driver is experimental (never checked on this hardware): please report any problem",
-                info.label
+                info.name()
             ));
         }
         let st: HubStatus = match client::call(
@@ -731,7 +731,7 @@ fn servo(creation: Option<String>, hub: &str, port: &str) -> Result<()> {
             trf!(
                 "le port {port} d'un {} ne pilote pas de servo",
                 "port {port} of a {} does not drive a servo",
-                h.kind.info().label
+                h.kind.info().name()
             )
         );
     }

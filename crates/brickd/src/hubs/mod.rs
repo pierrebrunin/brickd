@@ -409,7 +409,7 @@ impl Runner {
         if let Some(tx) = &self.spec.inputs {
             let dev = GamepadDev {
                 path: self.input_path(),
-                name: self.spec.kind.info().label.to_string(),
+                name: self.spec.kind.info().name().to_string(),
                 mac: Some(bt::fmt_addr(self.spec.address)),
                 vendor: brick_core::lwp3::MANUFACTURER_ID,
                 product: self.spec.kind.info().lwp3_system_type.unwrap_or(0) as u16,

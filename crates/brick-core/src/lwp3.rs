@@ -62,7 +62,14 @@ pub enum EndState {
 
 fn frame(msg_type: u8, payload: &[u8]) -> Vec<u8> {
     let len = 3 + payload.len();
-    debug_assert!(len < 128, "les trames longues ne sont pas utilisées par brickd");
+    debug_assert!(
+        len < 128,
+        "{}",
+        tr!(
+            "les trames longues ne sont pas utilisées par brickd",
+            "long frames are not used by brickd"
+        )
+    );
     let mut v = Vec::with_capacity(len);
     v.push(len as u8);
     v.push(0x00);

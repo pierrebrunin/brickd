@@ -25,10 +25,10 @@ pub enum SupportLevel {
 impl SupportLevel {
     pub fn label(self) -> &'static str {
         match self {
-            SupportLevel::Reference => "référence",
-            SupportLevel::Supported => "supporté",
-            SupportLevel::Experimental => "expérimental",
-            SupportLevel::Planned => "envisagé",
+            SupportLevel::Reference => tr!("référence", "reference"),
+            SupportLevel::Supported => tr!("supporté", "supported"),
+            SupportLevel::Experimental => tr!("expérimental", "experimental"),
+            SupportLevel::Planned => tr!("envisagé", "planned"),
         }
     }
 }
@@ -86,10 +86,10 @@ pub enum ChannelKind {
 impl ChannelKind {
     pub fn label(self) -> &'static str {
         match self {
-            ChannelKind::Motor => "moteur",
-            ChannelKind::Light => "lumière",
-            ChannelKind::Servo => "servo",
-            ChannelKind::Stepper => "pas à pas",
+            ChannelKind::Motor => tr!("moteur", "motor"),
+            ChannelKind::Light => tr!("lumière", "light"),
+            ChannelKind::Servo => tr!("servo", "servo"),
+            ChannelKind::Stepper => tr!("pas à pas", "stepper"),
         }
     }
 }
@@ -352,11 +352,23 @@ pub const HUBS: &[HubInfo] = &[
     },
 ];
 
+impl HubInfo {
+    /// Nom lisible, dans la langue des messages.
+    pub fn name(&self) -> &'static str {
+        match self.kind {
+            HubKind::LegoRemote => tr!("Télécommande LEGO Powered Up", "LEGO Powered Up remote"),
+            HubKind::Pybricks => tr!("Hub sous Pybricks", "Hub running Pybricks"),
+            _ => self.label,
+        }
+    }
+}
+
 impl HubKind {
     pub fn info(self) -> &'static HubInfo {
-        HUBS.iter()
-            .find(|h| h.kind == self)
-            .expect("chaque HubKind a une fiche dans HUBS")
+        HUBS.iter().find(|h| h.kind == self).expect(tr!(
+            "chaque HubKind a une fiche dans HUBS",
+            "every HubKind has an entry in HUBS"
+        ))
     }
 
     /// Nom utilisé dans les fichiers de configuration (`type = "lego-city"`).
@@ -398,7 +410,7 @@ impl HubKind {
 impl fmt::Display for HubKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let i = self.info();
-        write!(f, "{} ({})", i.label, i.model)
+        write!(f, "{} ({})", i.name(), i.model)
     }
 }
 
@@ -446,41 +458,56 @@ pub fn led_color_index(name: &str) -> Option<u8> {
 /// Nom lisible d'un type d'appareil LWP3 (« IO type ID »).
 pub fn lwp3_io_name(id: u16) -> Option<&'static str> {
     Some(match id {
-        0x0001 => "moteur simple (Power Functions / 45303)",
-        0x0002 => "moteur de train 88011",
-        0x0005 => "bouton",
-        0x0008 => "lumières 88005",
-        0x0014 => "tension",
-        0x0015 => "courant",
+        0x0001 => tr!(
+            "moteur simple (Power Functions / 45303)",
+            "simple motor (Power Functions / 45303)"
+        ),
+        0x0002 => tr!("moteur de train 88011", "train motor 88011"),
+        0x0005 => tr!("bouton", "button"),
+        0x0008 => tr!("lumières 88005", "lights 88005"),
+        0x0014 => tr!("tension", "voltage"),
+        0x0015 => tr!("courant", "current"),
         0x0016 => "haut-parleur",
-        0x0017 => "LED RGB du hub",
-        0x0022 => "capteur d'inclinaison WeDo",
-        0x0023 => "capteur de mouvement WeDo",
-        0x0025 => "capteur couleur et distance 88007",
-        0x0026 => "moteur interactif Boost 88008",
-        0x0027 => "moteur interne du Move Hub",
-        0x0028 => "inclinaison du Move Hub",
-        0x0029 => "moteur du train Duplo",
-        0x002A => "haut-parleur du train Duplo",
-        0x002B => "capteur couleur du train Duplo",
-        0x002C => "compteur de vitesse du train Duplo",
-        0x002E => "moteur Technic L 88013",
-        0x002F => "moteur Technic XL 88014",
-        0x0030 => "moteur angulaire M (Spike)",
-        0x0031 => "moteur angulaire L (Spike)",
-        0x0036 => "gestes du Technic Hub",
-        0x0037 => "boutons de télécommande 88010",
+        0x0017 => tr!("LED RGB du hub", "hub RGB LED"),
+        0x0022 => tr!("capteur d'inclinaison WeDo", "WeDo tilt sensor"),
+        0x0023 => tr!("capteur de mouvement WeDo", "WeDo motion sensor"),
+        0x0025 => tr!(
+            "capteur couleur et distance 88007",
+            "colour and distance sensor 88007"
+        ),
+        0x0026 => tr!("moteur interactif Boost 88008", "Boost interactive motor 88008"),
+        0x0027 => tr!("moteur interne du Move Hub", "Move Hub internal motor"),
+        0x0028 => tr!("inclinaison du Move Hub", "Move Hub tilt"),
+        0x0029 => tr!("moteur du train Duplo", "Duplo train motor"),
+        0x002A => tr!("haut-parleur du train Duplo", "Duplo train speaker"),
+        0x002B => tr!("capteur couleur du train Duplo", "Duplo train colour sensor"),
+        0x002C => tr!("compteur de vitesse du train Duplo", "Duplo train speedometer"),
+        0x002E => tr!("moteur Technic L 88013", "Technic L motor 88013"),
+        0x002F => tr!("moteur Technic XL 88014", "Technic XL motor 88014"),
+        0x0030 => tr!("moteur angulaire M (Spike)", "angular motor M (Spike)"),
+        0x0031 => tr!("moteur angulaire L (Spike)", "angular motor L (Spike)"),
+        0x0036 => tr!("gestes du Technic Hub", "Technic Hub gestures"),
+        0x0037 => tr!("boutons de télécommande 88010", "remote buttons 88010"),
         0x0038 => "RSSI",
-        0x0039 => "accéléromètre du Technic Hub",
-        0x003A => "gyroscope du Technic Hub",
-        0x003B => "inclinaison du Technic Hub",
-        0x003C => "température",
-        0x003D => "capteur couleur Spike",
-        0x003E => "capteur de distance Spike",
-        0x003F => "capteur de force Spike",
-        0x0041 => "petit moteur angulaire (Spike Essential)",
-        0x004B => "moteur angulaire M Technic (gris)",
-        0x004C => "moteur angulaire L Technic (gris)",
+        0x0039 => tr!("accéléromètre du Technic Hub", "Technic Hub accelerometer"),
+        0x003A => tr!("gyroscope du Technic Hub", "Technic Hub gyroscope"),
+        0x003B => tr!("inclinaison du Technic Hub", "Technic Hub tilt"),
+        0x003C => tr!("température", "temperature"),
+        0x003D => tr!("capteur couleur Spike", "Spike colour sensor"),
+        0x003E => tr!("capteur de distance Spike", "Spike distance sensor"),
+        0x003F => tr!("capteur de force Spike", "Spike force sensor"),
+        0x0041 => tr!(
+            "petit moteur angulaire (Spike Essential)",
+            "small angular motor (Spike Essential)"
+        ),
+        0x004B => tr!(
+            "moteur angulaire M Technic (gris)",
+            "Technic angular motor M (grey)"
+        ),
+        0x004C => tr!(
+            "moteur angulaire L Technic (gris)",
+            "Technic angular motor L (grey)"
+        ),
         _ => return None,
     })
 }

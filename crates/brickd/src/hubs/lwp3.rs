@@ -287,6 +287,7 @@ mod tests {
 
     #[test]
     fn moteur_simple_sans_calibration() {
+        brick_core::i18n::set_thread(Some(brick_core::i18n::Lang::Fr));
         let mut p = Lwp3::new(&spec(HubKind::LegoCity, &[("A", ChannelKind::Motor)]));
         let mut st = status();
         let f = p.notification(

@@ -220,11 +220,11 @@ pub enum LinkState {
 impl LinkState {
     pub fn label(self) -> &'static str {
         match self {
-            LinkState::Searching => "recherche",
-            LinkState::Connecting => "connexion…",
-            LinkState::Connected => "connecté",
-            LinkState::Broadcasting => "émission",
-            LinkState::Error => "erreur",
+            LinkState::Searching => tr!("recherche", "searching"),
+            LinkState::Connecting => tr!("connexion…", "connecting…"),
+            LinkState::Connected => tr!("connecté", "connected"),
+            LinkState::Broadcasting => tr!("émission", "advertising"),
+            LinkState::Error => tr!("erreur", "error"),
         }
     }
 }

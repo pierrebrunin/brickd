@@ -11,11 +11,12 @@ mod cmd_map;
 mod cmd_status;
 mod cmd_system;
 mod doc;
+mod help_en;
 mod learn;
 mod ui;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(
@@ -115,7 +116,11 @@ fn main() {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
-    let cli = Cli::parse();
+    let mut cmd = Cli::command();
+    if !brick_core::i18n::is_fr() {
+        cmd = help_en::localize(cmd);
+    }
+    let cli = Cli::from_arg_matches(&cmd.get_matches()).unwrap_or_else(|e| e.exit());
     if let Err(e) = run(cli) {
         if ui::is_cancel(&e) {
             ui::warn(tr!("annulé", "cancelled"));

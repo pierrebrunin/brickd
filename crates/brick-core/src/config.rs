@@ -550,12 +550,15 @@ impl Creation {
         let mut cur = Some(profile.to_string());
         while let Some(name) = cur {
             if !seen.insert(name.clone()) {
-                return Err(format!("héritage circulaire au profil « {name} »"));
+                return Err(trf!(
+                    "héritage circulaire au profil « {name} »",
+                    "circular inheritance at profile “{name}”"
+                ));
             }
             let p = self
                 .profiles
                 .get(&name)
-                .ok_or_else(|| format!("profil « {name} » introuvable"))?;
+                .ok_or_else(|| trf!("profil « {name} » introuvable", "profile “{name}” not found"))?;
             chain.push(p);
             cur = p.inherit.clone();
         }
@@ -603,46 +606,63 @@ impl Creation {
             })
         };
         if !valid_name(&self.name) {
-            err(format!("nom de création invalide : « {} »", self.name));
+            err(trf!(
+                "nom de création invalide : « {} »",
+                "invalid creation name: “{}”",
+                self.name
+            ));
         }
         let mut addresses = HashSet::new();
         for (name, hub) in &self.hubs {
             if !valid_name(name) {
-                err(format!("nom de hub invalide : « {name} »"));
+                err(trf!(
+                    "nom de hub invalide : « {name} »",
+                    "invalid hub name: “{name}”"
+                ));
             }
             let info = hub.kind.info();
             if hub.kind.is_controller() {
-                err(format!(
+                err(trf!(
                     "« {name} » : la {} se déclare dans [controllers] (type = \"lego-remote\")",
-                    info.label
+                    "“{name}”: a {} is declared in [controllers] (type = \"lego-remote\")",
+                    info.name()
                 ));
             }
             match (&hub.address, info.transport) {
-                (None, crate::catalog::Transport::Gatt) => {
-                    err(format!("hub « {name} » : adresse Bluetooth manquante"))
-                }
+                (None, crate::catalog::Transport::Gatt) => err(trf!(
+                    "hub « {name} » : adresse Bluetooth manquante",
+                    "hub “{name}”: Bluetooth address missing"
+                )),
                 (Some(a), _) => {
                     if !valid_mac(a) {
-                        err(format!("hub « {name} » : adresse « {a} » invalide"));
+                        err(trf!(
+                            "hub « {name} » : adresse « {a} » invalide",
+                            "hub “{name}”: invalid address “{a}”"
+                        ));
                     } else if !addresses.insert(a.to_uppercase()) {
-                        err(format!("hub « {name} » : adresse {a} déjà utilisée"));
+                        err(trf!(
+                            "hub « {name} » : adresse {a} déjà utilisée",
+                            "hub “{name}”: address {a} already used"
+                        ));
                     }
                 }
                 _ => {}
             }
             for (port, ch) in &hub.channels {
                 let Some(p) = hub.kind.port(port) else {
-                    err(format!(
+                    err(trf!(
                         "hub « {name} » : le port {port} n'existe pas sur un {} (ports : {})",
-                        info.label,
+                        "hub “{name}”: port {port} does not exist on a {} (ports: {})",
+                        info.name(),
                         info.ports.iter().map(|p| p.name).collect::<Vec<_>>().join(", ")
                     ));
                     continue;
                 };
                 if matches!(ch.kind, ChannelKind::Servo | ChannelKind::Stepper) && !p.encoder {
-                    err(format!(
+                    err(trf!(
                         "hub « {name} », port {port} : un {} ne sait pas piloter un {}",
-                        info.label,
+                        "hub “{name}”, port {port}: a {} cannot drive a {}",
+                        info.name(),
                         ch.kind.label()
                     ));
                 }
@@ -650,35 +670,58 @@ impl Creation {
             if let Some(led) = &hub.led
                 && crate::catalog::led_color_index(led).is_none()
             {
-                err(format!("hub « {name} » : couleur de LED « {led} » inconnue"));
+                err(trf!(
+                    "hub « {name} » : couleur de LED « {led} » inconnue",
+                    "hub “{name}”: unknown LED colour “{led}”"
+                ));
             }
         }
         for (name, c) in &self.controllers {
             if !valid_name(name) {
-                err(format!("nom de manette invalide : « {name} »"));
+                err(trf!(
+                    "nom de manette invalide : « {name} »",
+                    "invalid controller name: “{name}”"
+                ));
             }
             if c.kind == ControllerType::LegoRemote && c.mac.is_none() {
-                err(format!("télécommande « {name} » : adresse `mac` manquante"));
+                err(trf!(
+                    "télécommande « {name} » : adresse `mac` manquante",
+                    "remote “{name}”: `mac` address missing"
+                ));
             }
             if c.mac.is_none() && c.name.is_none() {
-                err(format!("manette « {name} » : indiquer `mac` ou `name`"));
+                err(trf!(
+                    "manette « {name} » : indiquer `mac` ou `name`",
+                    "controller “{name}”: specify `mac` or `name`"
+                ));
             }
             if let Some(m) = &c.mac
                 && !valid_mac(m)
             {
-                err(format!("manette « {name} » : adresse « {m} » invalide"));
+                err(trf!(
+                    "manette « {name} » : adresse « {m} » invalide",
+                    "controller “{name}”: invalid address “{m}”"
+                ));
             }
         }
         if self.profiles.is_empty() {
             issues.push(Issue {
                 error: false,
-                message: "aucun profil : la manette ne pilotera rien".into(),
+                message: tr!(
+                    "aucun profil : la manette ne pilotera rien",
+                    "no profile: the controller will not drive anything"
+                )
+                .into(),
             });
         }
         if self.profiles.values().filter(|p| p.default).count() > 1 {
             issues.push(Issue {
                 error: true,
-                message: "plusieurs profils marqués `default = true`".into(),
+                message: tr!(
+                    "plusieurs profils marqués `default = true`",
+                    "several profiles marked `default = true`"
+                )
+                .into(),
             });
         }
         for (pname, p) in &self.profiles {
@@ -687,7 +730,10 @@ impl Creation {
             {
                 issues.push(Issue {
                     error: true,
-                    message: format!("profil « {pname} » : hérite de « {i} » qui n'existe pas"),
+                    message: trf!(
+                        "profil « {pname} » : hérite de « {i} » qui n'existe pas",
+                        "profile “{pname}”: inherits from “{i}” which does not exist"
+                    ),
                 });
             }
             if let Err(e) = self.resolved_bindings(pname) {
@@ -698,7 +744,12 @@ impl Creation {
                 continue;
             }
             for (i, b) in p.bindings.iter().enumerate() {
-                let at = format!("profil « {pname} », association {} ({})", i + 1, b.input);
+                let at = trf!(
+                    "profil « {pname} », association {} ({})",
+                    "profile “{pname}”, binding {} ({})",
+                    i + 1,
+                    b.input
+                );
                 for m in self.check_binding(b) {
                     issues.push(Issue {
                         error: m.error,
@@ -716,7 +767,7 @@ impl Creation {
             {
                 issues.push(Issue {
                     error: true,
-                    message: format!("profile_switch.{field} : {m}"),
+                    message: trf!("profile_switch.{field} : {m}", "profile_switch.{field}: {m}"),
                 });
             }
         }
@@ -726,7 +777,11 @@ impl Creation {
                     if let Some(m) = self.check_target(t) {
                         issues.push(Issue {
                             error: true,
-                            message: format!("séquence « {sname} », étape {} : {m}", i + 1),
+                            message: trf!(
+                                "séquence « {sname} », étape {} : {m}",
+                                "sequence “{sname}”, step {}: {m}",
+                                i + 1
+                            ),
                         });
                     }
                 }
@@ -737,14 +792,21 @@ impl Creation {
 
     fn check_input(&self, s: &str) -> Option<String> {
         let Some(i) = InputRef::parse(s) else {
-            return Some(format!("entrée « {s} » illisible (attendu : manette:Commande)"));
+            return Some(trf!(
+                "entrée « {s} » illisible (attendu : manette:Commande)",
+                "unreadable input “{s}” (expected: controller:Control)"
+            ));
         };
         if i.controller != ANY_CONTROLLER && !self.controllers.contains_key(&i.controller) {
-            return Some(format!("manette « {} » non déclarée", i.controller));
+            return Some(trf!(
+                "manette « {} » non déclarée",
+                "controller “{}” not declared",
+                i.controller
+            ));
         }
         for c in i.modifiers.iter().chain(std::iter::once(&i.control)) {
             if !controls::is_known(c) {
-                return Some(format!("commande « {c} » inconnue"));
+                return Some(trf!("commande « {c} » inconnue", "unknown control “{c}”"));
             }
         }
         None
@@ -752,15 +814,20 @@ impl Creation {
 
     fn check_target(&self, t: &str) -> Option<String> {
         let Some(c) = ChannelRef::parse(t) else {
-            return Some(format!("cible « {t} » illisible (attendu : hub:port)"));
+            return Some(trf!(
+                "cible « {t} » illisible (attendu : hub:port)",
+                "unreadable target “{t}” (expected: hub:port)"
+            ));
         };
         let Some(hub) = self.hubs.get(&c.hub) else {
-            return Some(format!("hub « {} » non déclaré", c.hub));
+            return Some(trf!("hub « {} » non déclaré", "hub “{}” not declared", c.hub));
         };
         if hub.kind.port(&c.port).is_none() {
-            return Some(format!(
+            return Some(trf!(
                 "le port {} n'existe pas sur le hub « {} »",
-                c.port, c.hub
+                "port {} does not exist on hub “{}”",
+                c.port,
+                c.hub
             ));
         }
         None
@@ -783,28 +850,48 @@ impl Creation {
             }
         }
         match (b.mode, b.action) {
-            (Some(_), Some(_)) => e("`mode` et `action` sont exclusifs".into()),
+            (Some(_), Some(_)) => e(tr!(
+                "`mode` et `action` sont exclusifs",
+                "`mode` and `action` are mutually exclusive"
+            )
+            .into()),
             (_, Some(Action::Profile)) => match &b.profile {
                 Some(p) if self.profiles.contains_key(p) => {}
-                Some(p) => e(format!("profil « {p} » inconnu")),
-                None => e("`action = \"profile\"` demande `profile = \"…\"`".into()),
+                Some(p) => e(trf!("profil « {p} » inconnu", "unknown profile “{p}”")),
+                None => e(tr!(
+                    "`action = \"profile\"` demande `profile = \"…\"`",
+                    "`action = \"profile\"` requires `profile = \"…\"`"
+                )
+                .into()),
             },
             (_, Some(Action::Sequence)) => match &b.sequence {
                 Some(s) if self.sequences.contains_key(s) => {}
-                Some(s) => e(format!("séquence « {s} » inconnue")),
-                None => e("`action = \"sequence\"` demande `sequence = \"…\"`".into()),
+                Some(s) => e(trf!("séquence « {s} » inconnue", "unknown sequence “{s}”")),
+                None => e(tr!(
+                    "`action = \"sequence\"` demande `sequence = \"…\"`",
+                    "`action = \"sequence\"` requires `sequence = \"…\"`"
+                )
+                .into()),
             },
-            (_, Some(Action::Stop)) if b.target.list().is_empty() => {
-                e("`action = \"stop\"` demande au moins une cible".into())
-            }
+            (_, Some(Action::Stop)) if b.target.list().is_empty() => e(tr!(
+                "`action = \"stop\"` demande au moins une cible",
+                "`action = \"stop\"` requires at least one target"
+            )
+            .into()),
             (_, Some(_)) => {}
-            (_, None) if b.target.list().is_empty() => e("aucune cible (`target`)".into()),
-            (Some(Mode::TrainStep), None) if b.step.is_none() => {
-                e("`mode = \"train-step\"` demande `step = 1` ou `step = -1`".into())
+            (_, None) if b.target.list().is_empty() => {
+                e(tr!("aucune cible (`target`)", "no target (`target`)").into())
             }
-            (Some(Mode::Step), None) if b.step.is_none() => {
-                e("`mode = \"step\"` demande `step` (en %)".into())
-            }
+            (Some(Mode::TrainStep), None) if b.step.is_none() => e(tr!(
+                "`mode = \"train-step\"` demande `step = 1` ou `step = -1`",
+                "`mode = \"train-step\"` requires `step = 1` or `step = -1`"
+            )
+            .into()),
+            (Some(Mode::Step), None) if b.step.is_none() => e(tr!(
+                "`mode = \"step\"` demande `step` (en %)",
+                "`mode = \"step\"` requires `step` (in %)"
+            )
+            .into()),
             _ => {}
         }
         out
@@ -902,6 +989,7 @@ prev = "pad1:Guide+DPad_Left"
 
     #[test]
     fn erreurs_detectees() {
+        crate::i18n::set_thread(Some(crate::i18n::Lang::Fr));
         let mut c = parse_creation(TRAIN).unwrap();
         c.hubs
             .get_mut("loco")
@@ -921,6 +1009,7 @@ prev = "pad1:Guide+DPad_Left"
 
     #[test]
     fn heritage_circulaire() {
+        crate::i18n::set_thread(Some(crate::i18n::Lang::Fr));
         let mut c = parse_creation(TRAIN).unwrap();
         c.profiles.get_mut("conduite").unwrap().inherit = Some("manoeuvre".into());
         assert!(c.resolved_bindings("conduite").is_err());
