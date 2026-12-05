@@ -557,8 +557,21 @@ impl Daemon {
                 .map(|(n, h)| (n.clone(), h.is_connected()))
                 .collect();
             for (n, c) in states {
-                let was = core.hub_was_connected.insert(n, c).unwrap_or(false);
-                lost |= was && !c;
+                let was = core.hub_was_connected.insert(n.clone(), c).unwrap_or(false);
+                if was && !c {
+                    lost = true;
+                    // Au retour du hub, ses moteurs repartent de zéro : pas de
+                    // train qui redémarre seul à sa vitesse d'avant.
+                    if let Some(e) = core.engine.as_mut() {
+                        let channels: Vec<_> = e
+                            .channels()
+                            .filter(|(ch, _)| ch.hub == n)
+                            .map(|(ch, _)| ch.clone())
+                            .collect();
+                        e.stop(&channels);
+                        tracing::warn!("hub « {n} » perdu : ses canaux sont remis à zéro");
+                    }
+                }
             }
             core.probes
                 .retain(|_, (_, used)| used.elapsed() < Duration::from_secs(120));
