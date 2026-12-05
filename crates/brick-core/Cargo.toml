@@ -1,0 +1,12 @@
+[package]
+name = "brick-core"
+description = "brickd : modèle de configuration, moteur de mapping, protocoles des hubs (sans E/S)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+thiserror.workspace = true

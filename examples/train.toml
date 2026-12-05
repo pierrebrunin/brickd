@@ -1,0 +1,87 @@
+# Exemple de référence : train City avec un City Hub 88009
+# (moteur de train 88011 sur A, lumières 88005 sur B)
+# piloté par une manette Xbox déjà appairée au PC.
+#
+# À copier dans /etc/brickd/creations/ puis : brickctl creation use train
+# (en remplaçant l'adresse du hub par celle relevée par `brickctl hub scan`).
+
+name = "train"
+description = "Train City : moteur 88011 sur A, lumières 88005 sur B"
+
+[hubs.loco]
+type = "lego-city"
+address = "90:84:2B:12:34:56"
+led = "blue"
+
+[hubs.loco.channels]
+A = { kind = "motor", device = "train-motor-88011" }
+B = { kind = "light", device = "lights-88005" }
+
+[controllers.pad1]
+mac = "44:16:22:FE:D8:D4"
+name = "Xbox Wireless Controller"
+
+[profiles.conduite]
+default = true
+
+# Vitesse par crans, comme un vrai train : RB accélère, LB ralentit
+# (puis passe en marche arrière depuis l'arrêt).
+[[profiles.conduite.bindings]]
+input = "pad1:RB"
+target = "loco:A"
+mode = "train-step"
+step = 1
+steps = 5
+
+[[profiles.conduite.bindings]]
+input = "pad1:LB"
+target = "loco:A"
+mode = "train-step"
+step = -1
+steps = 5
+
+[[profiles.conduite.bindings]]
+input = "pad1:X"
+target = "loco:A"
+action = "stop"
+
+# Conduite fine à la gâchette, en plus des crans.
+[[profiles.conduite.bindings]]
+input = "pad1:RT"
+target = "loco:A"
+mode = "axis"
+range = "positive"
+curve = "exponential"
+max = 80
+
+# Lumières : A allume ou éteint, la croix règle l'intensité.
+[[profiles.conduite.bindings]]
+input = "pad1:A"
+target = "loco:B"
+mode = "toggle"
+value = 100
+
+[[profiles.conduite.bindings]]
+input = "pad1:DPad_Up"
+target = "loco:B"
+mode = "step"
+step = 20
+
+[[profiles.conduite.bindings]]
+input = "pad1:DPad_Down"
+target = "loco:B"
+mode = "step"
+step = -20
+
+[[profiles.conduite.bindings]]
+input = "pad1:B"
+action = "stop-all"
+
+# Même commandes, vitesse bridée à 35 %.
+[profiles.manoeuvre]
+inherit = "conduite"
+max = 35
+
+[profile_switch]
+next = "pad1:Guide+DPad_Right"
+prev = "pad1:Guide+DPad_Left"
