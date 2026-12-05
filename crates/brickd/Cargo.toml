@@ -27,3 +27,6 @@ dbus = { version = "0.9", optional = true }
 
 [features]
 vendored = ["dbus/vendored"]
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

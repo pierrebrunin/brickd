@@ -8,21 +8,21 @@
 pub mod lwp3;
 pub mod pybricks;
 pub mod thirdparty;
+pub mod transport;
 
 use crate::bt::{self, Bt};
 use crate::input::{GamepadDev, InputMsg};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow};
+use bluer::Address;
 use bluer::gatt::WriteOp;
-use bluer::gatt::remote::{Characteristic, CharacteristicWriteRequest};
-use bluer::{Address, DeviceEvent, DeviceProperty};
 use brick_core::catalog::{ChannelKind, HubKind, PortInfo};
 use brick_core::ipc::{HubStatus, LinkState, PortDevice};
-use futures::StreamExt;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
+use transport::{ConnEvent, ConnTx, Connection, Endpoint, Transport};
 use uuid::Uuid;
 
 /// Consigne pour un port.
@@ -150,17 +150,35 @@ pub struct HubHandle {
     targets: watch::Sender<BTreeMap<String, f32>>,
     commands: mpsc::Sender<Command>,
     connected: watch::Receiver<bool>,
+    shutdown: watch::Sender<bool>,
     task: JoinHandle<()>,
 }
 
 impl Drop for HubHandle {
+    /// La tâche arrête les moteurs et se déconnecte avant de finir ; elle
+    /// est interrompue si elle n'y parvient pas en quelques secondes.
     fn drop(&mut self) {
-        self.task.abort();
+        self.shutdown.send_replace(true);
+        let task = self.task.abort_handle();
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(async move {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                task.abort();
+            });
+        } else {
+            task.abort();
+        }
     }
 }
 
 impl HubHandle {
     pub fn spawn(bt: Bt, spec: HubSpec) -> Result<HubHandle> {
+        let transport = Box::new(transport::Bluez::new(bt, spec.address));
+        Self::spawn_with(transport, spec)
+    }
+
+    /// Avec une liaison donnée (tests : hub simulé).
+    pub fn spawn_with(transport: Box<dyn Transport>, spec: HubSpec) -> Result<HubHandle> {
         let proto = protocol_for(&spec).ok_or_else(|| {
             anyhow!(
                 "{}",
@@ -185,14 +203,16 @@ impl HubHandle {
         let (targets, targets_rx) = watch::channel(BTreeMap::new());
         let (commands, commands_rx) = mpsc::channel(16);
         let (connected_tx, connected) = watch::channel(false);
+        let (shutdown, shutdown_rx) = watch::channel(false);
         let runner = Runner {
-            bt,
+            transport,
             spec: spec.clone(),
             proto,
             status: status.clone(),
             targets: targets_rx,
             commands: commands_rx,
             connected: connected_tx,
+            shutdown: shutdown_rx,
             announced: false,
         };
         let task = tokio::spawn(runner.run());
@@ -202,6 +222,7 @@ impl HubHandle {
             targets,
             commands,
             connected,
+            shutdown,
             task,
         })
     }
@@ -262,37 +283,31 @@ impl crate::control::HubLink for HubHandle {
 }
 
 struct Runner {
-    bt: Bt,
+    transport: Box<dyn Transport>,
     spec: HubSpec,
     proto: Box<dyn Protocol>,
     status: Arc<Mutex<HubStatus>>,
     targets: watch::Receiver<BTreeMap<String, f32>>,
     commands: mpsc::Receiver<Command>,
     connected: watch::Sender<bool>,
+    /// Passe à `true` quand la poignée est détruite : arrêter les moteurs,
+    /// se déconnecter et finir.
+    shutdown: watch::Receiver<bool>,
     /// La télécommande a été annoncée au gestionnaire d'entrées.
     announced: bool,
 }
 
-struct Link {
-    write: Characteristic,
-    op: WriteOp,
-}
-
-impl Link {
-    async fn send(&self, frames: Vec<Vec<u8>>) -> Result<()> {
-        for f in frames {
-            let req = CharacteristicWriteRequest {
-                op_type: self.op,
-                ..Default::default()
-            };
-            self.write.write_ext(&f, &req).await?;
-        }
-        Ok(())
+/// Envoie une suite de trames.
+async fn send_all(tx: &dyn ConnTx, frames: Vec<Vec<u8>>) -> Result<()> {
+    for f in frames {
+        tx.send(&f).await?;
     }
+    Ok(())
 }
 
 enum Exit {
     Disconnected,
+    Shutdown,
 }
 
 impl Runner {
@@ -312,17 +327,36 @@ impl Runner {
         }
     }
 
+    fn stopping(&self) -> bool {
+        *self.shutdown.borrow()
+    }
+
+    /// Attend `d`, ou moins si l'arrêt est demandé. Renvoie `false` dans ce cas.
+    async fn pause(&mut self, d: Duration) -> bool {
+        tokio::select! {
+            _ = tokio::time::sleep(d) => true,
+            _ = async { let _ = self.shutdown.wait_for(|s| *s).await; } => false,
+        }
+    }
+
     async fn run(mut self) {
         let mut backoff = Duration::from_secs(1);
-        loop {
+        while !self.stopping() {
             self.set_state(LinkState::Searching, None);
-            if let Err(e) = self.wait_advertising().await {
-                tracing::warn!(hub = %self.spec.name, "{}", trf!("recherche : {e:#}", "searching: {e:#}"));
-                tokio::time::sleep(backoff).await;
-                continue;
+            match self.wait_present().await {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(e) => {
+                    tracing::warn!(hub = %self.spec.name, "{}", trf!("recherche : {e:#}", "searching: {e:#}"));
+                    if !self.pause(backoff).await {
+                        break;
+                    }
+                    continue;
+                }
             }
             self.set_state(LinkState::Connecting, None);
             match self.session().await {
+                Ok(Exit::Shutdown) => break,
                 Ok(Exit::Disconnected) => {
                     tracing::warn!(hub = %self.spec.name, "{}", tr!("hub déconnecté", "hub disconnected"));
                     backoff = Duration::from_secs(1);
@@ -333,101 +367,71 @@ impl Runner {
                     backoff = (backoff * 2).min(Duration::from_secs(30));
                 }
             }
-            let _ = self.connected.send(false);
-            if let Some(tx) = &self.spec.inputs
-                && std::mem::take(&mut self.announced)
-            {
-                let _ = tx
-                    .send(InputMsg::Removed {
-                        path: self.input_path(),
-                    })
-                    .await;
+            self.after_session().await;
+            if !self.pause(backoff).await {
+                break;
             }
-            // Les commandes reçues pendant la déconnexion sont sans objet.
-            while let Ok(c) = self.commands.try_recv() {
-                reject(c);
-            }
-            tokio::time::sleep(backoff).await;
+        }
+        self.after_session().await;
+    }
+
+    /// Ménage après une connexion : état, télécommande, commandes en attente.
+    async fn after_session(&mut self) {
+        let _ = self.connected.send(false);
+        if let Some(tx) = &self.spec.inputs
+            && std::mem::take(&mut self.announced)
+        {
+            let _ = tx
+                .send(InputMsg::Removed {
+                    path: self.input_path(),
+                })
+                .await;
+        }
+        // Les commandes reçues pendant la déconnexion sont sans objet.
+        while let Ok(c) = self.commands.try_recv() {
+            reject(c);
         }
     }
 
-    /// Attend que le hub annonce sa présence (il est allumé et à portée).
-    async fn wait_advertising(&mut self) -> Result<()> {
-        let dev = self.bt.device(self.spec.address)?;
-        if dev.is_connected().await.unwrap_or(false) {
-            return Ok(());
-        }
-        let _guard = self.bt.discover();
-        let mut seen = self.bt.seen();
+    /// Attend que le hub soit visible. `false` : arrêt demandé.
+    async fn wait_present(&mut self) -> Result<bool> {
         loop {
             tokio::select! {
-                a = seen.recv() => {
-                    if let Ok(a) = a
-                        && a == self.spec.address {
-                            let d = self.bt.device(a)?;
-                            if let Ok(Some(rssi)) = d.rssi().await {
-                                self.status.lock().unwrap().rssi = Some(rssi);
-                                return Ok(());
-                            }
-                        }
+                r = self.transport.wait_present() => {
+                    if let Some(rssi) = r? {
+                        self.status.lock().unwrap().rssi = Some(rssi);
+                    }
+                    return Ok(true);
                 }
                 c = self.commands.recv() => match c {
                     Some(c) => reject(c),
-                    None => bail!("{}", tr!("arrêt", "stopping")),
-                }
+                    None => return Ok(false),
+                },
+                _ = async { let _ = self.shutdown.wait_for(|s| *s).await; } => return Ok(false),
             }
         }
     }
 
     async fn session(&mut self) -> Result<Exit> {
-        let dev = self.bt.device(self.spec.address)?;
-        if !dev.is_connected().await.unwrap_or(false) {
-            tokio::time::timeout(Duration::from_secs(15), dev.connect())
-                .await
-                .context(tr!("délai de connexion dépassé", "connection timed out"))?
-                .context(tr!("connexion refusée", "connection refused"))?;
-        }
-        let events = dev.events().await?;
-        let mut events = std::pin::pin!(events);
-
-        // Attente de la découverte des services GATT.
-        let mut tries = 0;
-        let (write, notify) = loop {
-            if dev.is_services_resolved().await.unwrap_or(false)
-                && let Some(found) = self.find_chars(&dev).await?
-            {
-                break found;
-            }
-            tries += 1;
-            if tries > 50 {
-                let _ = dev.disconnect().await;
-                bail!(
-                    "{}",
-                    trf!(
-                        "service {} introuvable : est-ce bien un {} ?",
-                        "service {} not found: is this really a {}?",
-                        self.proto.service(),
-                        self.spec.kind
-                    )
-                );
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        };
-
-        let notifications = match &notify {
-            Some(c) => Some(c.notify().await.context(tr!(
-                "abonnement aux notifications",
-                "subscribing to notifications"
-            ))?),
-            None => None,
-        };
-        let mut notifications = notifications.map(Box::pin);
-
-        let link = Link {
-            write,
+        let ep = Endpoint {
+            service: self.proto.service(),
+            write: self.proto.write_char(),
+            notify: self.proto.notify_char(),
             op: self.proto.write_op(),
         };
-        link.send(self.proto.init(self.spec.led)).await?;
+        let conn = tokio::select! {
+            c = self.transport.connect(ep) => c.map_err(|e| anyhow!("{e:#} ({})", self.spec.kind))?,
+            _ = async { let _ = self.shutdown.wait_for(|s| *s).await; } => return Ok(Exit::Shutdown),
+        };
+        let Connection {
+            tx: link,
+            rx: mut events,
+        } = conn;
+        let ports: Vec<PortInfo> = self.spec.kind.info().ports.to_vec();
+        send_all(&*link, self.proto.init(self.spec.led)).await?;
+        // Moteurs à l'arrêt d'abord : rien ne repart d'une consigne
+        // d'avant la coupure, même si le hub l'a gardée.
+        send_all(&*link, self.proto.stop_all(&ports)).await?;
         tracing::info!(hub = %self.spec.name, "{}", trf!("connecté ({})", "connected ({})", self.spec.kind));
         self.set_state(LinkState::Connected, None);
         self.status.lock().unwrap().last_error = None;
@@ -445,95 +449,79 @@ impl Runner {
             self.announced = true;
         }
 
-        let ports: Vec<PortInfo> = self.spec.kind.info().ports.to_vec();
-        let mut sent: HashMap<String, f32> = HashMap::new();
+        let mut sent: HashMap<String, f32> = ports.iter().map(|p| (p.name.to_string(), 0.0)).collect();
         let mut overrides: HashMap<String, (f32, tokio::time::Instant)> = HashMap::new();
         self.targets.mark_changed();
         let mut keepalive =
             tokio::time::interval(self.proto.keepalive().unwrap_or(Duration::from_secs(3600)));
         let mut override_tick = tokio::time::interval(Duration::from_millis(100));
+        let mut shutdown = self.shutdown.clone();
 
         loop {
             tokio::select! {
+                _ = async { let _ = shutdown.wait_for(|s| *s).await; } => {
+                    return Ok(self.close(&*link, &ports).await);
+                }
                 r = self.targets.changed() => {
-                    if r.is_err() { return Ok(Exit::Disconnected); }
-                    self.apply(&link, &ports, &mut sent, &overrides).await?;
+                    // Poignée détruite : même arrêt propre.
+                    if r.is_err() { return Ok(self.close(&*link, &ports).await); }
+                    self.apply(&*link, &ports, &mut sent, &overrides).await?;
                 }
-                n = async { match notifications.as_mut() { Some(s) => s.next().await, None => futures::future::pending().await } } => {
-                    match n {
-                        Some(data) => {
-                            let frames = {
-                                let mut st = self.status.lock().unwrap();
-                                self.proto.notification(&data, &mut st)
-                            };
-                            if !frames.is_empty() {
-                                link.send(frames).await?;
-                            }
-                            let inputs = self.proto.take_inputs();
-                            if let Some(tx) = &self.spec.inputs {
-                                for (control, value) in inputs {
-                                    let _ = tx.send(InputMsg::Event { path: self.input_path(), control, value }).await;
-                                }
-                            }
+                ev = events.next_event() => match ev {
+                    ConnEvent::Notification(data) => {
+                        let frames = {
+                            let mut st = self.status.lock().unwrap();
+                            self.proto.notification(&data, &mut st)
+                        };
+                        if !frames.is_empty() {
+                            send_all(&*link, frames).await?;
                         }
-                        None => {
-                            tracing::debug!(hub = %self.spec.name, "{}", tr!("fin du flux de notifications", "end of the notification stream"));
-                            return Ok(Exit::Disconnected);
+                        let inputs = self.proto.take_inputs();
+                        if let Some(tx) = &self.spec.inputs {
+                            for (control, value) in inputs {
+                                let _ = tx.send(InputMsg::Event { path: self.input_path(), control, value }).await;
+                            }
                         }
                     }
-                }
-                ev = events.next() => {
-                    match ev {
-                        Some(DeviceEvent::PropertyChanged(DeviceProperty::Connected(false))) => {
-                            tracing::debug!(hub = %self.spec.name, "{}", tr!("BlueZ signale la déconnexion", "BlueZ reports the disconnection"));
-                            return Ok(Exit::Disconnected);
-                        }
-                        None => {
-                            tracing::debug!(hub = %self.spec.name, "{}", tr!("fin du flux d'événements BlueZ", "end of the BlueZ event stream"));
-                            return Ok(Exit::Disconnected);
-                        }
-                        Some(DeviceEvent::PropertyChanged(DeviceProperty::Rssi(r))) => {
-                            self.status.lock().unwrap().rssi = Some(r);
-                        }
-                        _ => {}
-                    }
-                }
+                    ConnEvent::Rssi(r) => self.status.lock().unwrap().rssi = Some(r),
+                    ConnEvent::Closed => return Ok(Exit::Disconnected),
+                },
                 c = self.commands.recv() => {
-                    let Some(c) = c else { return Ok(Exit::Disconnected) };
+                    let Some(c) = c else { return Ok(self.close(&*link, &ports).await) };
                     match c {
                         Command::Identify => {
                             for color in [9u8, 0, 9, 0, 9, 0] {
-                                link.send(self.proto.led(color)).await?;
+                                send_all(&*link, self.proto.led(color)).await?;
                                 tokio::time::sleep(Duration::from_millis(250)).await;
                             }
-                            link.send(self.proto.led(self.spec.led.unwrap_or(3))).await?;
+                            send_all(&*link, self.proto.led(self.spec.led.unwrap_or(3))).await?;
                         }
                         Command::Rename(name, tx) => {
                             let r = match self.proto.rename(&name) {
-                                Some(f) => link.send(f).await,
+                                Some(f) => send_all(&*link, f).await,
                                 None => Err(anyhow!("{}", tr!("ce hub ne peut pas être renommé", "this hub cannot be renamed"))),
                             };
                             let _ = tx.send(r);
                         }
                         Command::SwitchOff(tx) => {
                             let r = match self.proto.switch_off() {
-                                Some(f) => link.send(f).await,
+                                Some(f) => send_all(&*link, f).await,
                                 None => Err(anyhow!("{}", tr!("ce hub ne peut pas être éteint à distance", "this hub cannot be switched off remotely"))),
                             };
                             let _ = tx.send(r);
                         }
                         Command::Test { port, value, duration } => {
                             overrides.insert(port.to_uppercase(), (value, tokio::time::Instant::now() + duration));
-                            self.apply(&link, &ports, &mut sent, &overrides).await?;
+                            self.apply(&*link, &ports, &mut sent, &overrides).await?;
                         }
                         Command::Step { port, degrees } => {
                             if let Some(p) = self.spec.kind.port(&port) {
-                                link.send(self.proto.step(p, degrees)).await?;
+                                send_all(&*link, self.proto.step(p, degrees)).await?;
                             }
                         }
                         Command::StopAll(tx) => {
                             overrides.clear();
-                            link.send(self.proto.stop_all(&ports)).await.ok();
+                            send_all(&*link, self.proto.stop_all(&ports)).await.ok();
                             sent.clear();
                             let _ = tx.send(());
                         }
@@ -544,49 +532,30 @@ impl Runner {
                     let before = overrides.len();
                     overrides.retain(|_, (_, until)| *until > now);
                     if overrides.len() != before {
-                        self.apply(&link, &ports, &mut sent, &overrides).await?;
+                        self.apply(&*link, &ports, &mut sent, &overrides).await?;
                     }
                 }
                 _ = keepalive.tick(), if self.proto.keepalive().is_some() => {
                     sent.clear();
-                    self.apply(&link, &ports, &mut sent, &overrides).await?;
+                    self.apply(&*link, &ports, &mut sent, &overrides).await?;
                 }
             }
         }
     }
 
-    async fn find_chars(
-        &self,
-        dev: &bluer::Device,
-    ) -> Result<Option<(Characteristic, Option<Characteristic>)>> {
-        let want_w = self.proto.write_char();
-        let want_n = self.proto.notify_char();
-        for s in dev.services().await? {
-            if s.uuid().await? != self.proto.service() {
-                continue;
-            }
-            let mut w = None;
-            let mut n = None;
-            for c in s.characteristics().await? {
-                let u = c.uuid().await?;
-                if u == want_w {
-                    w = Some(c.clone());
-                }
-                if Some(u) == want_n {
-                    n = Some(c);
-                }
-            }
-            if let Some(w) = w {
-                return Ok(Some((w, n)));
-            }
-        }
-        Ok(None)
+    /// Fin de la tâche (poignée détruite : création déchargée, arrêt du
+    /// démon) : les moteurs s'arrêtent avant la déconnexion.
+    async fn close(&mut self, link: &dyn ConnTx, ports: &[PortInfo]) -> Exit {
+        let _ =
+            tokio::time::timeout(Duration::from_secs(1), send_all(link, self.proto.stop_all(ports))).await;
+        link.disconnect().await;
+        Exit::Shutdown
     }
 
     /// Envoie les consignes qui ont changé.
     async fn apply(
         &mut self,
-        link: &Link,
+        link: &dyn ConnTx,
         ports: &[PortInfo],
         sent: &mut HashMap<String, f32>,
         overrides: &HashMap<String, (f32, tokio::time::Instant)>,
@@ -603,21 +572,19 @@ impl Runner {
             if kind == ChannelKind::Stepper {
                 continue;
             }
+            // Port sans consigne : à l'arrêt.
             let value = overrides
                 .get(p.name)
                 .map(|(v, _)| *v)
-                .or_else(|| targets.get(p.name).copied());
-            let Some(value) = value else { continue };
+                .or_else(|| targets.get(p.name).copied())
+                .unwrap_or(0.0);
             if sent.get(p.name) == Some(&value) {
                 continue;
             }
             sent.insert(p.name.to_string(), value);
             frames.extend(self.proto.output(p, Output { kind, value }, params));
         }
-        if !frames.is_empty() {
-            link.send(frames).await?;
-        }
-        Ok(())
+        send_all(link, frames).await
     }
 }
 
@@ -653,4 +620,152 @@ pub fn port_devices(kind: HubKind, attached: &BTreeMap<u8, u16>) -> Vec<PortDevi
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    //! Boucle de connexion avec un hub simulé : sûreté à la coupure, à la
+    //! reconnexion et à l'arrêt.
+
+    use super::transport::sim::Sim;
+    use super::*;
+    use brick_core::lwp3;
+
+    fn spec() -> HubSpec {
+        HubSpec {
+            name: "loco".into(),
+            kind: HubKind::LegoCity,
+            address: Address::any(),
+            led: None,
+            channels: BTreeMap::from([
+                ("A".into(), (ChannelKind::Motor, ChannelParams::default())),
+                ("B".into(), (ChannelKind::Light, ChannelParams::default())),
+            ]),
+            inputs: None,
+        }
+    }
+
+    /// Trame « puissance » du port LWP3 `port` (City Hub : A = 0, B = 1).
+    fn power(port: u8, v: f32) -> Vec<u8> {
+        lwp3::start_power(port, lwp3::power_from_unit(v))
+    }
+
+    async fn until(what: &str, cond: impl Fn() -> bool) {
+        for _ in 0..400 {
+            if cond() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("jamais vu : {what}");
+    }
+
+    fn targets(a: f32) -> BTreeMap<String, f32> {
+        BTreeMap::from([("A".to_string(), a)])
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn connexion_moteurs_a_l_arret_puis_consigne() {
+        let sim = Sim::default();
+        let h = HubHandle::spawn_with(Box::new(sim.clone()), spec()).unwrap();
+        until("connexion", || h.is_connected()).await;
+        // Juste après la connexion : arrêt explicite de chaque port.
+        let f = sim.frames();
+        assert!(f.contains(&power(0, 0.0)) && f.contains(&power(1, 0.0)), "{f:?}");
+        h.set_targets(targets(0.5));
+        until("consigne", || sim.frames().contains(&power(0, 0.5))).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn coupure_puis_reconnexion_le_train_reste_arrete() {
+        let sim = Sim::default();
+        let h = HubHandle::spawn_with(Box::new(sim.clone()), spec()).unwrap();
+        until("connexion", || h.is_connected()).await;
+        h.set_targets(targets(0.5));
+        until("consigne", || sim.frames().contains(&power(0, 0.5))).await;
+
+        sim.drop_link();
+        until("déconnexion vue", || !h.is_connected()).await;
+        // Le pilotage remet le canal à zéro quand il voit le hub perdu.
+        h.set_targets(targets(0.0));
+        sim.clear();
+        until("reconnexion", || sim.connects() == 2 && h.is_connected()).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let f = sim.frames();
+        assert!(f.contains(&power(0, 0.0)), "{f:?}");
+        assert!(!f.contains(&power(0, 0.5)), "le train est reparti : {f:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn poignee_detruite_arrete_les_moteurs_puis_deconnecte() {
+        // Création déchargée ou remplacée pendant que le train roule.
+        let sim = Sim::default();
+        let h = HubHandle::spawn_with(Box::new(sim.clone()), spec()).unwrap();
+        until("connexion", || h.is_connected()).await;
+        h.set_targets(targets(0.6));
+        until("consigne", || sim.frames().contains(&power(0, 0.6))).await;
+        sim.clear();
+        drop(h);
+        until("déconnexion", || sim.disconnects() == 1).await;
+        let f = sim.frames();
+        assert_eq!(f.last(), Some(&power(1, 0.0)), "{f:?}");
+        assert!(f.contains(&power(0, 0.0)), "moteur non arrêté : {f:?}");
+        // Plus aucune reconnexion ensuite.
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert_eq!(sim.connects(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn arret_du_demon() {
+        let sim = Sim::default();
+        let h = HubHandle::spawn_with(Box::new(sim.clone()), spec()).unwrap();
+        until("connexion", || h.is_connected()).await;
+        h.set_targets(targets(1.0));
+        until("consigne", || sim.frames().contains(&power(0, 1.0))).await;
+        sim.clear();
+        h.stop_all().await;
+        assert!(sim.frames().contains(&power(0, 0.0)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn port_sans_consigne_mis_a_l_arret() {
+        let sim = Sim::default();
+        let h = HubHandle::spawn_with(Box::new(sim.clone()), spec()).unwrap();
+        until("connexion", || h.is_connected()).await;
+        h.set_targets(targets(0.5));
+        until("consigne", || sim.frames().contains(&power(0, 0.5))).await;
+        sim.clear();
+        h.set_targets(BTreeMap::new());
+        until("arrêt", || sim.frames().contains(&power(0, 0.0))).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hub_absent_puis_allume() {
+        let sim = Sim::default();
+        sim.set_present(false);
+        let h = HubHandle::spawn_with(Box::new(sim.clone()), spec()).unwrap();
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(sim.connects(), 0);
+        assert_eq!(h.status().state, LinkState::Searching);
+        sim.set_present(true);
+        until("connexion", || h.is_connected()).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn commandes_refusees_hors_connexion() {
+        let sim = Sim::default();
+        sim.set_present(false);
+        let h = HubHandle::spawn_with(Box::new(sim.clone()), spec()).unwrap();
+        let (tx, rx) = oneshot::channel();
+        h.command(Command::Rename("x".into(), tx)).await.unwrap();
+        let r = tokio::time::timeout(Duration::from_secs(1), rx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(r.is_err());
+        // L'arrêt du démon n'attend pas un hub absent.
+        tokio::time::timeout(Duration::from_secs(2), h.stop_all())
+            .await
+            .unwrap();
+    }
 }
