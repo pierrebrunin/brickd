@@ -74,12 +74,14 @@ brickctl setup
 L'assistant enchaîne :
 
 1. création (un modèle LEGO = une création) ;
-2. recherche et ajout des hubs (la LED clignote pour savoir lequel est
-   lequel, les moteurs et lumières branchés sont détectés, test du sens) ;
+2. recherche et ajout des hubs : la LED clignote pour savoir lequel est
+   lequel, puis pour chaque port « à quoi sert-il ? » (traction, lumières,
+   direction, grue) et test du sens ;
 3. ajout de la manette : une manette déjà appairée au PC est reprise telle
    quelle, il suffit de l'allumer ;
-4. mapping des touches en mode apprentissage, avec des modèles (train,
-   voiture, chenille) ;
+4. mapping : un modèle (train, voiture, chenille) propose une disposition
+   complète, puis l'écran manette montre ce que fait chaque commande ; pour
+   en changer une, appuyer dessus sur la manette ;
 5. démarrage automatique au boot.
 
 Chaque étape existe aussi seule : `brickctl hub add`, `brickctl controller add`,

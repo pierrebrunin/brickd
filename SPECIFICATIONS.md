@@ -516,40 +516,41 @@ Points clés :
 
 ### 5.4 Assistant « mapper les touches » (`brickctl map`)
 
-Mode apprentissage : on agit sur la manette au lieu de taper des noms.
+Chaque sortie a un **rôle**, demandé à l'ajout du hub (« À quoi sert le
+port A ? ») : traction, lumières, direction ou grue. Les assistants parlent
+de ces rôles, jamais de `hub:port`.
+
+**Modèles** (train, voiture, chenille) : une disposition complète est
+proposée d'un coup, avec aperçu, puis gardée ou personnalisée ; ensuite,
+vérification du sens des moteurs (ils bougent, on confirme).
+
+**Écran manette** : ce que fait chaque commande, en langage courant.
 
 ```
-$ brickctl map
-Création : camion   Profil : normal
-? Partir d'un modèle ? Voiture (propulsion + direction)
-  → Propulsion sur : [x] moteurs:A  [x] moteurs:B
-  → Direction sur  : moteurs:D (servo)
-  → Avancer : appuyez sur la commande…   RT détecté ✔
-  → Reculer : appuyez sur la commande…   LT détecté ✔
-  → Tourner : bougez la commande…        stick gauche X détecté ✔
-  → Arrêt d'urgence : appuyez…           B détecté ✔
-? Tester maintenant (les moteurs vont tourner) ? O
-  [écran de test : valeurs en direct, Échap pour finir]
-? Ajuster ? Sens du moteur B → inversé ✔
-✔ 4 associations enregistrées.
+« tchou-tchou » · profil « normal » · pad1
 
-? Ajouter une association libre ? O
-  Appuyez sur la commande…   Y détecté
-  ? Action : piloter un canal / bascule / séquence / mode train / changer de profil / stop
-  ? Canal : moteurs:C
-  ? Comportement : bascule (appui = marche, ré-appui = arrêt)
-  ? Puissance : 60 %
+LT        reculer progressivement   │ RT        avancer progressivement
+LB        ralentir d'un cran        │ RB        accélérer d'un cran
+stick G ↕ —                         │ stick D ↕ monter et descendre la grue
+croix ↑   lumières plus fort        │ Y         ARRÊT GÉNÉRAL
+croix ↓   lumières moins fort       │ A         lumières marche / arrêt
+croix ←   —                         │ X         arrêt du train
+Xbox maintenu 1 s : arrêt d'urgence (réglage de brickd)
+
+Appuyer sur une commande de la manette pour la modifier · Entrée : menu · q : terminer
 ```
 
-Points clés :
-- Détection automatique bouton vs axe, et du sens de l'axe (seuil pour
-  ignorer le bruit des sticks).
-- **Modèles** (voiture, train par crans, grue, chenillé à 2 moteurs/tank) qui
-  posent les bonnes questions dans l'ordre.
-- Détection des conflits (une même touche déjà associée) avec choix :
-  remplacer / ajouter / annuler.
-- Test immédiat avec retour visuel, et réglages fins (inversion, zone morte,
-  courbe, puissance max) sans quitter l'assistant.
+- Appuyer sur une commande la sélectionne : changer ce qu'elle fait, ajouter
+  une action, effacer, échanger avec une autre commande.
+- Changer une commande part de l'**intention** : « piloter la traction » →
+  « avancer progressivement » (choix filtrés selon bouton, gâchette ou
+  stick), puis **essai immédiat** sur le matériel ; si le moteur tourne dans
+  le mauvais sens, la sortie est inversée.
+- Menu (Entrée) : appliquer un modèle, essayer (les moteurs réagissent à la
+  manette), vérifier le sens des moteurs, combinaison de changement de
+  profil, liste détaillée, annuler la dernière modification.
+- Les réglages fins (zone morte, courbe, puissance max) restent dans le
+  fichier TOML (`brickctl creation edit`).
 
 ### 5.5 Assistant global (`brickctl setup`)
 Enchaîne : vérifications (`doctor`) → création → hubs → manette → mapping →
@@ -675,7 +676,7 @@ chaque lot : une régression sur ce couple bloque la version.
 
 | Lot | Réalisé | Reste à faire |
 |---|---|---|
-| 1 | Démon, City Hub 88009 (LWP3), manettes evdev dont la Xbox déjà appairée, mapping complet (boutons, axes, crans, pas, bascules, actions, combinaisons, profils hérités), failsafe, socket de contrôle, toutes les commandes et assistants de `brickctl`, service systemd | **Validation sur le matériel réel** (City Hub + manette Xbox) |
+| 1 | Démon, City Hub 88009 (LWP3), manettes evdev dont la Xbox déjà appairée, mapping complet (boutons, axes, crans, pas, bascules, actions, combinaisons, profils hérités), failsafe, socket de contrôle, toutes les commandes et assistants de `brickctl`, service systemd | Validé sur le matériel réel (City Hub + manette Xbox) ; écran manette et rôles des sorties ; tests de sûreté avec hub simulé |
 | 2 | Technic, Move, Duplo, Spike par le pilote LWP3 commun ; télécommande 88010 ; servos alignés sur la position absolue des moteurs angulaires, assistant `hub servo` ; pas à pas ; modèles train/voiture/chenille ; binaires x86_64, aarch64, armv7 | Essais sur ces hubs |
 | 3 | SBrick/SBrick Plus, BuWizz 2/3, Circuit Cubes, WeDo 2.0 (expérimentaux) ; séquences ; multi-manettes ; claviers en option | Essais sur ces hubs |
 | 4 | Mise à jour du firmware par le chargeur LEGO (image binaire complète) ; pilote Pybricks + programme du hub ; version du firmware dans `status` | Mould King, CaDA, PFx Brick (protocoles à documenter sur matériel) ; gyroscopes des manettes ; import BrickController 2 ; archives Pybricks (`.zip`) : passer par `pybricksdev flash` |
