@@ -92,11 +92,36 @@ async fn main() -> Result<()> {
     );
 
     let bt = bt::Bt::new(settings.adapter.as_deref()).await?;
-    // Agent d'appairage « sans saisie » : suffisant pour les manettes.
+    // Agent d'appairage « sans saisie » : il accepte les confirmations
+    // demandées par BlueZ (appairage « Just Works » des manettes). Ce n'est
+    // pas l'agent par défaut : il ne sert qu'aux appairages lancés par brickd.
     let _agent = match bt
         .session
         .register_agent(bluer::agent::Agent {
             request_default: false,
+            request_confirmation: Some(Box::new(|r| {
+                tracing::info!(
+                    "{}",
+                    trf!(
+                        "confirmation d'appairage acceptée : {}",
+                        "pairing confirmation accepted: {}",
+                        r.device
+                    )
+                );
+                Box::pin(async { Ok(()) })
+            })),
+            request_authorization: Some(Box::new(|r| {
+                tracing::info!(
+                    "{}",
+                    trf!(
+                        "autorisation d'appairage accordée : {}",
+                        "pairing authorization granted: {}",
+                        r.device
+                    )
+                );
+                Box::pin(async { Ok(()) })
+            })),
+            authorize_service: Some(Box::new(|_| Box::pin(async { Ok(()) }))),
             ..Default::default()
         })
         .await
