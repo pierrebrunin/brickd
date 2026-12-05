@@ -50,8 +50,11 @@ pub trait Protocol: Send + Sync {
         Some(self.write_char())
     }
     /// Écriture avec ou sans accusé de réception.
+    ///
+    /// Avec accusé par défaut : les hubs LEGO répondent même aux écritures
+    /// sans accusé, et BlueZ coupe alors la liaison (réponse ATT inattendue).
     fn write_op(&self) -> WriteOp {
-        WriteOp::Command
+        WriteOp::Request
     }
     /// Trames à envoyer juste après la connexion.
     fn init(&mut self, led: Option<u8>) -> Vec<Vec<u8>>;
