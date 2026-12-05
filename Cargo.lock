@@ -137,6 +137,7 @@ dependencies = [
  "anyhow",
  "brick-core",
  "clap",
+ "crossterm",
  "inquire",
  "libc",
  "serde",

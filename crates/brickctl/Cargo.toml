@@ -14,4 +14,5 @@ toml_edit = { workspace = true, features = ["serde"] }
 anyhow.workspace = true
 clap = { version = "4", features = ["derive", "wrap_help"] }
 inquire = "0.9"
+crossterm = "0.29"
 libc = "0.2"

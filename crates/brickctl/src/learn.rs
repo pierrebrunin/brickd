@@ -22,13 +22,51 @@ pub struct Learned {
     pub value: f32,
 }
 
-impl Learned {
-    pub fn kind(&self) -> ControlKind {
-        controls::kind(&self.control)
-    }
+const AXIS_THRESHOLD: f32 = 0.6;
+
+/// Repère un appui complet (actionné puis relâché) dans un flux d'événements.
+#[derive(Default)]
+pub struct Detector {
+    found: Option<Learned>,
 }
 
-const AXIS_THRESHOLD: f32 = 0.6;
+impl Detector {
+    pub fn feed(&mut self, ev: InputEvent) -> Option<Learned> {
+        match &mut self.found {
+            None => {
+                // Au repos, sticks et gâchettes valent 0 une fois normalisés.
+                let active = match controls::kind(&ev.control) {
+                    ControlKind::Button => ev.value > 0.5,
+                    _ => ev.value.abs() > AXIS_THRESHOLD,
+                };
+                if active {
+                    self.found = Some(Learned {
+                        controller: ev.controller,
+                        device: ev.device,
+                        control: ev.control,
+                        value: ev.value,
+                    });
+                }
+                None
+            }
+            Some(f) => {
+                if ev.controller == f.controller && ev.control == f.control {
+                    if ev.value.abs() > f.value.abs() {
+                        f.value = ev.value;
+                    }
+                    let released = match controls::kind(&f.control) {
+                        ControlKind::Button => ev.value < 0.5,
+                        _ => ev.value.abs() < 0.3,
+                    };
+                    if released {
+                        return self.found.take();
+                    }
+                }
+                None
+            }
+        }
+    }
+}
 
 impl Learner {
     /// `exclusive` : suspend le pilotage des moteurs pendant l'apprentissage.
@@ -47,14 +85,14 @@ impl Learner {
     pub fn wait(&self, timeout: Duration, only: Option<&str>) -> Option<Learned> {
         self.drain();
         let end = Instant::now() + timeout;
-        let mut found: Option<Learned> = None;
+        let mut d = Detector::default();
         loop {
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return found;
+                return d.found;
             }
             let Ok(ev) = self.bg.rx.recv_timeout(left.min(Duration::from_millis(200))) else {
-                if let Some(f) = &found {
+                if let Some(f) = &d.found {
                     // Relâchement non vu (événement perdu) : on garde la détection.
                     if Instant::now() + Duration::from_millis(1500) > end {
                         return Some(f.clone());
@@ -65,38 +103,35 @@ impl Learner {
             if only.is_some_and(|o| o != ev.controller) {
                 continue;
             }
-            match &mut found {
-                None => {
-                    // Au repos, sticks et gâchettes valent 0 une fois normalisés.
-                    let active = match controls::kind(&ev.control) {
-                        ControlKind::Button => ev.value > 0.5,
-                        _ => ev.value.abs() > AXIS_THRESHOLD,
-                    };
-                    if active {
-                        found = Some(Learned {
-                            controller: ev.controller,
-                            device: ev.device,
-                            control: ev.control,
-                            value: ev.value,
-                        });
-                    }
-                }
-                Some(f) => {
-                    if ev.controller == f.controller && ev.control == f.control {
-                        if ev.value.abs() > f.value.abs() {
-                            f.value = ev.value;
-                        }
-                        let released = match controls::kind(&f.control) {
-                            ControlKind::Button => ev.value < 0.5,
-                            _ => ev.value.abs() < 0.3,
-                        };
-                        if released {
-                            return found;
-                        }
-                    }
-                }
+            if let Some(l) = d.feed(ev) {
+                return Some(l);
             }
         }
+    }
+
+    /// Événements reçus depuis le dernier appel, sans attendre au-delà de
+    /// `timeout`.
+    pub fn poll(&self, d: &mut Detector, timeout: Duration) -> Option<Learned> {
+        let end = Instant::now() + timeout;
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match self.bg.rx.recv_timeout(left) {
+                Ok(ev) => {
+                    if let Some(l) = d.feed(ev) {
+                        return Some(l);
+                    }
+                }
+                Err(_) => return None,
+            }
+            if left.is_zero() {
+                return None;
+            }
+        }
+    }
+
+    /// Oublie les événements en attente.
+    pub fn flush(&self) {
+        self.drain();
     }
 
     /// Comme [`wait`](Self::wait), avec message et nouvel essai.

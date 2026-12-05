@@ -8,11 +8,17 @@ mod cmd_controller;
 mod cmd_creation;
 mod cmd_hub;
 mod cmd_map;
+mod cmd_sequence;
 mod cmd_status;
 mod cmd_system;
+mod describe;
 mod doc;
 mod help_en;
+mod intent;
 mod learn;
+mod pad;
+mod session;
+mod templates;
 mod ui;
 
 use anyhow::Result;
@@ -66,7 +72,7 @@ enum Cmd {
     Template(cmd_map::TemplateCmd),
     /// Séquences (suites d'étapes temporisées).
     #[command(subcommand)]
-    Sequence(cmd_map::SequenceCmd),
+    Sequence(cmd_sequence::SequenceCmd),
     /// Fichiers de configuration.
     #[command(subcommand)]
     Config(cmd_system::ConfigCmd),
@@ -98,7 +104,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Binding(x) => cmd_map::binding(c, x),
         Cmd::Profile(x) => cmd_map::profile(c, x),
         Cmd::Template(x) => cmd_map::template(c, x),
-        Cmd::Sequence(x) => cmd_map::sequence(c, x),
+        Cmd::Sequence(x) => cmd_sequence::sequence(c, x),
         Cmd::Config(x) => cmd_system::config(c, x),
         Cmd::Service(x) => cmd_system::service(x),
         Cmd::Doctor => cmd_system::doctor(),

@@ -153,6 +153,9 @@ pub struct HubConfig {
 pub struct ChannelConfig {
     #[serde(default)]
     pub kind: ChannelKind,
+    /// À quoi sert la sortie (traction, lumières, direction, grue).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
     /// Inverse le sens du moteur.
     #[serde(default, skip_serializing_if = "is_false")]
     pub invert: bool,
@@ -171,6 +174,60 @@ pub struct ChannelConfig {
     /// Pas à pas : angle d'un pas (degrés).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step_angle: Option<u32>,
+}
+
+/// Fonction d'une sortie, telle que l'utilisateur la décrit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Role {
+    /// Faire avancer et reculer le modèle.
+    Traction,
+    /// Lumières.
+    Lights,
+    /// Direction (servo ou moteur).
+    Steering,
+    /// Grue, bras, treuil : monter et descendre.
+    Crane,
+}
+
+impl Role {
+    pub const ALL: [Role; 4] = [Role::Traction, Role::Lights, Role::Steering, Role::Crane];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::Traction => tr!("traction", "traction"),
+            Role::Lights => tr!("lumières", "lights"),
+            Role::Steering => tr!("direction", "steering"),
+            Role::Crane => tr!("grue", "crane"),
+        }
+    }
+
+    /// Type de canal à utiliser pour ce rôle (`encoder` : le moteur branché
+    /// sait se positionner en angle).
+    pub fn channel_kind(self, encoder: bool) -> ChannelKind {
+        match self {
+            Role::Lights => ChannelKind::Light,
+            Role::Steering if encoder => ChannelKind::Servo,
+            _ => ChannelKind::Motor,
+        }
+    }
+
+    /// Rôle supposé d'un canal configuré sans rôle.
+    pub fn from_kind(kind: ChannelKind) -> Role {
+        match kind {
+            ChannelKind::Light => Role::Lights,
+            ChannelKind::Servo => Role::Steering,
+            ChannelKind::Stepper => Role::Crane,
+            ChannelKind::Motor => Role::Traction,
+        }
+    }
+}
+
+impl ChannelConfig {
+    /// Rôle déclaré, ou déduit du type de canal.
+    pub fn effective_role(&self) -> Role {
+        self.role.unwrap_or_else(|| Role::from_kind(self.kind))
+    }
 }
 
 fn is_false(b: &bool) -> bool {
@@ -537,6 +594,33 @@ pub struct Issue {
 }
 
 impl Creation {
+    /// Canaux (`hub:port`) ayant ce rôle, dans l'ordre des hubs et des ports.
+    pub fn channels_with_role(&self, role: Role) -> Vec<String> {
+        let mut v = vec![];
+        for (h, hub) in &self.hubs {
+            for (p, ch) in &hub.channels {
+                if ch.effective_role() == role {
+                    v.push(format!("{h}:{p}"));
+                }
+            }
+        }
+        v
+    }
+
+    /// Rôles présents dans la création, dans l'ordre de [`Role::ALL`].
+    pub fn roles(&self) -> Vec<Role> {
+        Role::ALL
+            .into_iter()
+            .filter(|r| !self.channels_with_role(*r).is_empty())
+            .collect()
+    }
+
+    /// Configuration d'un canal `hub:port`.
+    pub fn channel_config(&self, target: &str) -> Option<&ChannelConfig> {
+        let (h, p) = target.split_once(':')?;
+        self.hubs.get(h)?.channels.get(p)
+    }
+
     /// Profil utilisé au démarrage.
     pub fn default_profile(&self) -> Option<&str> {
         self.profiles

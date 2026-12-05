@@ -7,8 +7,8 @@ use crate::doc::Doc;
 use crate::ui;
 use crate::ui::Paint;
 use anyhow::{Result, anyhow, bail};
-use brick_core::catalog::{self, ChannelKind, HUBS, HubKind, SupportLevel, Transport};
-use brick_core::config::{ChannelConfig, ChannelRef, HubConfig};
+use brick_core::catalog::{self, HUBS, HubKind, SupportLevel, Transport};
+use brick_core::config::{ChannelConfig, ChannelRef, HubConfig, Role};
 use brick_core::ipc::{HubRename, HubStatus, HubTarget, HubTest, ScanParams, ScannedHub, method};
 use clap::Subcommand;
 use std::collections::BTreeMap;
@@ -154,6 +154,22 @@ fn default_hub_name(kind: HubKind, taken: &[String]) -> String {
         .unwrap()
 }
 
+/// Choix proposé pour un rôle, avec un exemple.
+fn role_choice(r: Role) -> &'static str {
+    match r {
+        Role::Traction => tr!(
+            "traction (faire avancer et reculer)",
+            "traction (forward and reverse)"
+        ),
+        Role::Lights => tr!("lumières", "lights"),
+        Role::Steering => tr!("direction", "steering"),
+        Role::Crane => tr!(
+            "grue, bras, treuil (monter et descendre)",
+            "crane, arm, winch (raise and lower)"
+        ),
+    }
+}
+
 fn device_slug(io_type: u16) -> Option<String> {
     Some(
         match io_type {
@@ -287,7 +303,10 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
             &taken,
         )?;
         let led = if info.led_port.is_some() {
-            let labels: Vec<&str> = LED_CHOICES.iter().map(|(fr, _)| *fr).collect();
+            let labels: Vec<&str> = LED_CHOICES
+                .iter()
+                .map(|(fr, en)| if brick_core::i18n::is_fr() { *fr } else { *en })
+                .collect();
             let idx = ui::pick_index(tr!("Couleur de la LED :", "LED colour:"), labels, 0)?;
             Some(LED_CHOICES[idx].1.to_string())
         } else {
@@ -299,46 +318,37 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
             st.devices.iter().map(|d| (d.port.clone(), d.io_type)).collect();
         for port in info.ports {
             let io = detected.get(port.name).copied();
-            let mut opts: Vec<(ChannelKind, &str)> = vec![
-                (ChannelKind::Motor, tr!("moteur", "motor")),
-                (ChannelKind::Light, tr!("lumière", "light")),
-            ];
-            let encoder = port.encoder && io.is_none_or(catalog::lwp3_io_has_encoder);
-            if encoder {
-                opts.push((
-                    ChannelKind::Servo,
-                    tr!("servo (angle, pour la direction)", "servo (angle, for steering)"),
-                ));
-                opts.push((ChannelKind::Stepper, tr!("pas à pas", "stepper")));
-            }
-            let suggestion = io.and_then(catalog::lwp3_io_channel_kind);
-            let mut labels: Vec<String> = opts.iter().map(|(_, l)| l.to_string()).collect();
-            labels.push(tr!("rien", "nothing").into());
+            // Rôle proposé d'après l'appareil détecté.
+            let suggestion = io.and_then(catalog::lwp3_io_channel_kind).map(Role::from_kind);
+            let mut labels: Vec<String> = Role::ALL.iter().map(|r| role_choice(*r).to_string()).collect();
+            labels.push(tr!("rien (port libre)", "nothing (free port)").into());
             let start = match suggestion {
-                Some(k) => opts.iter().position(|(o, _)| *o == k).unwrap_or(0),
+                Some(r) => Role::ALL.iter().position(|o| *o == r).unwrap_or(0),
                 None => labels.len() - 1,
             };
             let what = match io {
                 Some(t) => trf!(
-                    "Port {} ({} détecté) :",
-                    "Port {} ({} detected):",
+                    "À quoi sert le port {} ({} détecté) ?",
+                    "What is port {} used for ({} detected)?",
                     port.name,
                     catalog::lwp3_io_name(t)
                         .map(str::to_owned)
                         .unwrap_or_else(|| format!("{t:#06x}"))
                 ),
                 None => trf!(
-                    "Port {} (rien de détecté) :",
-                    "Port {} (nothing detected):",
+                    "À quoi sert le port {} (rien de détecté) ?",
+                    "What is port {} used for (nothing detected)?",
                     port.name
                 ),
             };
             let idx = ui::pick_index(&what, labels, start)?;
-            if idx < opts.len() {
+            if let Some(role) = Role::ALL.get(idx).copied() {
+                let encoder = port.encoder && io.is_some_and(catalog::lwp3_io_has_encoder);
                 channels.insert(
                     port.name.to_string(),
                     ChannelConfig {
-                        kind: opts[idx].0,
+                        kind: role.channel_kind(encoder),
+                        role: Some(role),
                         device: io.and_then(device_slug),
                         ..Default::default()
                     },
@@ -357,11 +367,8 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
             )?
         {
             for (port, ch) in channels.iter_mut() {
-                let value = match ch.kind {
-                    ChannelKind::Light => 100.0,
-                    ChannelKind::Motor => 40.0,
-                    _ => continue,
-                };
+                let role = ch.effective_role();
+                let value = if role == Role::Lights { 100.0 } else { 40.0 };
                 let _: serde_json::Value = client::call(
                     method::HUB_TEST,
                     HubTest {
@@ -371,23 +378,29 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
                         duration_ms: 1200,
                     },
                 )?;
-                if ch.kind == ChannelKind::Motor {
-                    std::thread::sleep(std::time::Duration::from_millis(1200));
-                    if !ui::confirm(
-                        &trf!(
-                            "Port {port} : le moteur a-t-il tourné dans le sens « avant » ?",
-                            "Port {port}: did the motor turn in the “forward” direction?"
+                std::thread::sleep(std::time::Duration::from_millis(1200));
+                if role != Role::Lights {
+                    let question = match role {
+                        Role::Steering => trf!(
+                            "Port {port} : la direction a-t-elle tourné à droite ?",
+                            "Port {port}: did the steering turn right?"
                         ),
-                        true,
-                    )? {
+                        Role::Crane => trf!(
+                            "Port {port} : la grue est-elle montée ?",
+                            "Port {port}: did the crane go up?"
+                        ),
+                        _ => trf!(
+                            "Port {port} : le modèle a-t-il avancé ?",
+                            "Port {port}: did the model go forward?"
+                        ),
+                    };
+                    if !ui::confirm(&question, true)? {
                         ch.invert = true;
                         ui::info(trf!(
                             "port {port} : sens inversé",
                             "port {port}: direction reversed"
                         ));
                     }
-                } else {
-                    std::thread::sleep(std::time::Duration::from_millis(1200));
                 }
             }
         }
@@ -507,7 +520,7 @@ pub fn run(creation: Option<String>, cmd: HubCmd) -> Result<()> {
                     h.address.clone().unwrap_or_default()
                 );
                 for (p, ch) in &h.channels {
-                    let mut s = trf!("    {p} : {}", "    {p}: {}", ch.kind.label());
+                    let mut s = trf!("    {p} : {}", "    {p}: {}", ch.effective_role().label());
                     if ch.invert {
                         s.push_str(tr!(" (inversé)", " (reversed)"));
                     }

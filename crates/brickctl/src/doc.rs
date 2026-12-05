@@ -195,6 +195,35 @@ impl Doc {
         Ok(())
     }
 
+    /// Supprime toutes les associations propres au profil.
+    pub fn clear_bindings(&mut self, profile: &str) -> Result<()> {
+        self.bindings(profile)?.clear();
+        Ok(())
+    }
+
+    /// Échange deux commandes dans les associations du profil.
+    pub fn swap_inputs(&mut self, profile: &str, a: &str, b: &str) -> Result<()> {
+        for t in self.bindings(profile)?.iter_mut() {
+            let cur = t.get("input").and_then(Item::as_str).map(str::to_owned);
+            if cur.as_deref() == Some(a) {
+                t["input"] = value(b);
+            } else if cur.as_deref() == Some(b) {
+                t["input"] = value(a);
+            }
+        }
+        Ok(())
+    }
+
+    /// Texte complet, pour annuler une modification.
+    pub fn snapshot(&self) -> String {
+        self.doc.to_string()
+    }
+
+    pub fn restore(&mut self, text: &str) -> Result<()> {
+        self.doc = text.parse().map_err(|e| anyhow!("{e}"))?;
+        Ok(())
+    }
+
     /// Supprime les associations du profil qui utilisent exactement cette entrée.
     pub fn remove_bindings_with_input(&mut self, profile: &str, input: &str) -> Result<usize> {
         let arr = self.bindings(profile)?;
