@@ -161,8 +161,16 @@ impl Drop for HubHandle {
 
 impl HubHandle {
     pub fn spawn(bt: Bt, spec: HubSpec) -> Result<HubHandle> {
-        let proto = protocol_for(&spec)
-            .ok_or_else(|| anyhow!("le pilote « {} » n'est pas encore disponible", spec.kind))?;
+        let proto = protocol_for(&spec).ok_or_else(|| {
+            anyhow!(
+                "{}",
+                trf!(
+                    "le pilote « {} » n'est pas encore disponible",
+                    "the “{}” driver is not available yet",
+                    spec.kind
+                )
+            )
+        })?;
         let status = Arc::new(Mutex::new(HubStatus {
             name: spec.name.clone(),
             kind: spec.kind,
@@ -227,10 +235,12 @@ impl HubHandle {
     }
 
     pub async fn command(&self, c: Command) -> Result<()> {
-        self.commands
-            .send(c)
-            .await
-            .map_err(|_| anyhow!("la tâche du hub est arrêtée"))
+        self.commands.send(c).await.map_err(|_| {
+            anyhow!(
+                "{}",
+                tr!("la tâche du hub est arrêtée", "the hub task has stopped")
+            )
+        })
     }
 
     /// Arrête tous les moteurs et attend la confirmation (au plus 1 s).
@@ -298,18 +308,18 @@ impl Runner {
         loop {
             self.set_state(LinkState::Searching, None);
             if let Err(e) = self.wait_advertising().await {
-                tracing::warn!(hub = %self.spec.name, "recherche : {e:#}");
+                tracing::warn!(hub = %self.spec.name, "{}", trf!("recherche : {e:#}", "searching: {e:#}"));
                 tokio::time::sleep(backoff).await;
                 continue;
             }
             self.set_state(LinkState::Connecting, None);
             match self.session().await {
                 Ok(Exit::Disconnected) => {
-                    tracing::warn!(hub = %self.spec.name, "hub déconnecté");
+                    tracing::warn!(hub = %self.spec.name, "{}", tr!("hub déconnecté", "hub disconnected"));
                     backoff = Duration::from_secs(1);
                 }
                 Err(e) => {
-                    tracing::warn!(hub = %self.spec.name, "connexion : {e:#}");
+                    tracing::warn!(hub = %self.spec.name, "{}", trf!("connexion : {e:#}", "connection: {e:#}"));
                     self.set_state(LinkState::Error, Some(format!("{e:#}")));
                     backoff = (backoff * 2).min(Duration::from_secs(30));
                 }
@@ -354,7 +364,7 @@ impl Runner {
                 }
                 c = self.commands.recv() => match c {
                     Some(c) => reject(c),
-                    None => bail!("arrêt"),
+                    None => bail!("{}", tr!("arrêt", "stopping")),
                 }
             }
         }
@@ -365,8 +375,8 @@ impl Runner {
         if !dev.is_connected().await.unwrap_or(false) {
             tokio::time::timeout(Duration::from_secs(15), dev.connect())
                 .await
-                .context("délai de connexion dépassé")?
-                .context("connexion refusée")?;
+                .context(tr!("délai de connexion dépassé", "connection timed out"))?
+                .context(tr!("connexion refusée", "connection refused"))?;
         }
         let events = dev.events().await?;
         let mut events = std::pin::pin!(events);
@@ -383,16 +393,23 @@ impl Runner {
             if tries > 50 {
                 let _ = dev.disconnect().await;
                 bail!(
-                    "service {} introuvable : est-ce bien un {} ?",
-                    self.proto.service(),
-                    self.spec.kind
+                    "{}",
+                    trf!(
+                        "service {} introuvable : est-ce bien un {} ?",
+                        "service {} not found: is this really a {}?",
+                        self.proto.service(),
+                        self.spec.kind
+                    )
                 );
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
 
         let notifications = match &notify {
-            Some(c) => Some(c.notify().await.context("abonnement aux notifications")?),
+            Some(c) => Some(c.notify().await.context(tr!(
+                "abonnement aux notifications",
+                "subscribing to notifications"
+            ))?),
             None => None,
         };
         let mut notifications = notifications.map(Box::pin);
@@ -402,7 +419,7 @@ impl Runner {
             op: self.proto.write_op(),
         };
         link.send(self.proto.init(self.spec.led)).await?;
-        tracing::info!(hub = %self.spec.name, "connecté ({})", self.spec.kind);
+        tracing::info!(hub = %self.spec.name, "{}", trf!("connecté ({})", "connected ({})", self.spec.kind));
         self.set_state(LinkState::Connected, None);
         self.status.lock().unwrap().last_error = None;
         let _ = self.connected.send(true);
@@ -451,7 +468,7 @@ impl Runner {
                             }
                         }
                         None => {
-                            tracing::debug!(hub = %self.spec.name, "fin du flux de notifications");
+                            tracing::debug!(hub = %self.spec.name, "{}", tr!("fin du flux de notifications", "end of the notification stream"));
                             return Ok(Exit::Disconnected);
                         }
                     }
@@ -459,11 +476,11 @@ impl Runner {
                 ev = events.next() => {
                     match ev {
                         Some(DeviceEvent::PropertyChanged(DeviceProperty::Connected(false))) => {
-                            tracing::debug!(hub = %self.spec.name, "BlueZ signale la déconnexion");
+                            tracing::debug!(hub = %self.spec.name, "{}", tr!("BlueZ signale la déconnexion", "BlueZ reports the disconnection"));
                             return Ok(Exit::Disconnected);
                         }
                         None => {
-                            tracing::debug!(hub = %self.spec.name, "fin du flux d'événements BlueZ");
+                            tracing::debug!(hub = %self.spec.name, "{}", tr!("fin du flux d'événements BlueZ", "end of the BlueZ event stream"));
                             return Ok(Exit::Disconnected);
                         }
                         Some(DeviceEvent::PropertyChanged(DeviceProperty::Rssi(r))) => {
@@ -485,14 +502,14 @@ impl Runner {
                         Command::Rename(name, tx) => {
                             let r = match self.proto.rename(&name) {
                                 Some(f) => link.send(f).await,
-                                None => Err(anyhow!("ce hub ne peut pas être renommé")),
+                                None => Err(anyhow!("{}", tr!("ce hub ne peut pas être renommé", "this hub cannot be renamed"))),
                             };
                             let _ = tx.send(r);
                         }
                         Command::SwitchOff(tx) => {
                             let r = match self.proto.switch_off() {
                                 Some(f) => link.send(f).await,
-                                None => Err(anyhow!("ce hub ne peut pas être éteint à distance")),
+                                None => Err(anyhow!("{}", tr!("ce hub ne peut pas être éteint à distance", "this hub cannot be switched off remotely"))),
                             };
                             let _ = tx.send(r);
                         }
@@ -596,7 +613,7 @@ impl Runner {
 }
 
 fn reject(c: Command) {
-    let e = || anyhow!("hub non connecté");
+    let e = || anyhow!("{}", tr!("hub non connecté", "hub not connected"));
     match c {
         Command::Rename(_, tx) => {
             let _ = tx.send(Err(e()));
@@ -623,7 +640,7 @@ pub fn port_devices(kind: HubKind, attached: &BTreeMap<u8, u16>) -> Vec<PortDevi
                 io_type: *t,
                 label: brick_core::catalog::lwp3_io_name(*t)
                     .map(str::to_owned)
-                    .unwrap_or_else(|| format!("appareil inconnu {t:#06x}")),
+                    .unwrap_or_else(|| trf!("appareil inconnu {t:#06x}", "unknown device {t:#06x}")),
             })
         })
         .collect()

@@ -28,8 +28,8 @@ pub async fn find(bt: &Bt, address: Option<&str>) -> Result<Address> {
     loop {
         let a = tokio::select! {
             _ = tokio::time::sleep_until(deadline) => bail!(
-                "aucun hub en mode mise à jour. Hub éteint, maintenir le bouton jusqu'au clignotement violet"
-            ),
+                "{}", tr!("aucun hub en mode mise à jour. Hub éteint, maintenir le bouton jusqu'au clignotement violet", "no hub in update mode. Hub off, hold the button until it blinks purple"
+            )),
             a = seen.recv() => match a { Ok(a) => a, Err(_) => continue },
         };
         if wanted.is_some_and(|w| w != a) {
@@ -55,7 +55,7 @@ impl Session {
         if !dev.is_connected().await.unwrap_or(false) {
             tokio::time::timeout(Duration::from_secs(15), dev.connect())
                 .await
-                .context("délai de connexion dépassé")??;
+                .context(tr!("délai de connexion dépassé", "connection timed out"))??;
         }
         for _ in 0..50 {
             if dev.is_services_resolved().await.unwrap_or(false) {
@@ -74,7 +74,15 @@ impl Session {
                 }
             }
         }
-        let ch = found.ok_or_else(|| anyhow!("caractéristique du chargeur introuvable"))?;
+        let ch = found.ok_or_else(|| {
+            anyhow!(
+                "{}",
+                tr!(
+                    "caractéristique du chargeur introuvable",
+                    "bootloader characteristic not found"
+                )
+            )
+        })?;
         let notes = Box::pin(ch.notify().await?);
         Ok(Session { dev, ch, notes })
     }
@@ -94,8 +102,16 @@ impl Session {
         loop {
             let r = tokio::time::timeout_at(end, self.notes.next())
                 .await
-                .map_err(|_| anyhow!("pas de réponse du hub à la commande {cmd:#04x}"))?
-                .ok_or_else(|| anyhow!("connexion perdue"))?;
+                .map_err(|_| {
+                    anyhow!(
+                        "{}",
+                        trf!(
+                            "pas de réponse du hub à la commande {cmd:#04x}",
+                            "no reply from the hub to command {cmd:#04x}"
+                        )
+                    )
+                })?
+                .ok_or_else(|| anyhow!("{}", tr!("connexion perdue", "connection lost")))?;
             if r.first() == Some(&cmd) {
                 return Ok(r);
             }
@@ -105,7 +121,12 @@ impl Session {
     async fn info(&mut self) -> Result<boot::Info> {
         self.send(&[boot::GET_INFO]).await?;
         let r = self.reply(boot::GET_INFO, Duration::from_secs(5)).await?;
-        boot::parse_info(&r).ok_or_else(|| anyhow!("réponse GET_INFO illisible"))
+        boot::parse_info(&r).ok_or_else(|| {
+            anyhow!(
+                "{}",
+                tr!("réponse GET_INFO illisible", "unreadable GET_INFO reply")
+            )
+        })
     }
 }
 
@@ -139,7 +160,15 @@ pub async fn flash(
     if r.is_err() {
         let _ = s.dev.disconnect().await;
     }
-    r.map_err(|e| anyhow!("{e:#}. Le hub reste en mode mise à jour : relancer l'écriture"))
+    r.map_err(|e| {
+        anyhow!(
+            "{}",
+            trf!(
+                "{e:#}. Le hub reste en mode mise à jour : relancer l'écriture",
+                "{e:#}. The hub stays in update mode: start the write again"
+            )
+        )
+    })
 }
 
 async fn run(
@@ -157,31 +186,53 @@ async fn run(
     let info = s.info().await?;
     if info.hub_type != hub_type {
         bail!(
-            "le hub est de type {:#04x}, l'image est prévue pour {:#04x} : écriture refusée",
-            info.hub_type,
-            hub_type
+            "{}",
+            trf!(
+                "le hub est de type {:#04x}, l'image est prévue pour {:#04x} : écriture refusée",
+                "the hub is of type {:#04x}, the image is meant for {:#04x}: write refused",
+                info.hub_type,
+                hub_type
+            )
         );
     }
     let capacity = info.end.saturating_sub(info.start) as usize;
     if data.is_empty() || data.len() > capacity {
         bail!(
-            "image de {} octets pour une mémoire de {capacity} octets",
-            data.len()
+            "{}",
+            trf!(
+                "image de {} octets pour une mémoire de {capacity} octets",
+                "image of {} bytes for a memory of {capacity} bytes",
+                data.len()
+            )
         );
     }
 
-    step("préparation", 0.0);
+    step(tr!("préparation", "preparing"), 0.0);
     s.send(&boot::init_loader(data.len() as u32)).await?;
     let r = s.reply(boot::INIT_LOADER, Duration::from_secs(5)).await?;
     if r.get(1).copied().unwrap_or(1) != 0 {
-        bail!("le chargeur refuse l'initialisation (code {:?})", r.get(1));
+        bail!(
+            "{}",
+            trf!(
+                "le chargeur refuse l'initialisation (code {:?})",
+                "the bootloader refuses initialisation (code {:?})",
+                r.get(1)
+            )
+        );
     }
 
-    step("effacement", 0.0);
+    step(tr!("effacement", "erasing"), 0.0);
     s.send(&[boot::ERASE_FLASH]).await?;
     let r = s.reply(boot::ERASE_FLASH, Duration::from_secs(30)).await?;
     if r.get(1).copied().unwrap_or(1) != 0 {
-        bail!("effacement refusé (code {:?})", r.get(1));
+        bail!(
+            "{}",
+            trf!(
+                "effacement refusé (code {:?})",
+                "erase refused (code {:?})",
+                r.get(1)
+            )
+        );
     }
 
     let total = data.len();
@@ -192,8 +243,8 @@ async fn run(
         let p = (offset + chunk.len()) as f32 / total as f32;
         if p - last >= 0.01 {
             last = p;
-            if !step("écriture", p) {
-                bail!("interrompu");
+            if !step(tr!("écriture", "writing"), p) {
+                bail!("{}", tr!("interrompu", "interrupted"));
             }
         }
     }
@@ -204,13 +255,17 @@ async fn run(
         let count = u32::from_le_bytes([r[2], r[3], r[4], r[5]]) as usize;
         if count != total || sum != boot::checksum(data) {
             bail!(
-                "vérification échouée ({count} octets reçus sur {total}, somme {sum:#04x} au lieu de {:#04x})",
-                boot::checksum(data)
+                "{}",
+                trf!(
+                    "vérification échouée ({count} octets reçus sur {total}, somme {sum:#04x} au lieu de {:#04x})",
+                    "verification failed ({count} bytes received out of {total}, checksum {sum:#04x} instead of {:#04x})",
+                    boot::checksum(data)
+                )
             );
         }
     }
-    step("vérification", 1.0);
-    step("redémarrage", 1.0);
+    step(tr!("vérification", "verifying"), 1.0);
+    step(tr!("redémarrage", "restarting"), 1.0);
     let _ = s.send(&[boot::START_APP]).await;
     Ok(())
 }

@@ -120,8 +120,12 @@ impl Inputs {
                         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                             if !denied_logged {
                                 tracing::warn!(
-                                    "accès refusé à {} : ajouter l'utilisateur au groupe `input`",
-                                    p.display()
+                                    "{}",
+                                    trf!(
+                                        "accès refusé à {} : ajouter l'utilisateur au groupe `input`",
+                                        "access denied to {}: add the user to the `input` group",
+                                        p.display()
+                                    )
                                 );
                                 denied_logged = true;
                             }
@@ -150,17 +154,21 @@ impl Inputs {
         let key = path.to_string_lossy().to_string();
         let info = GamepadDev {
             path: key.clone(),
-            name: dev.name().unwrap_or("manette").to_string(),
+            name: dev.name().unwrap_or(tr!("manette", "controller")).to_string(),
             mac: dev.unique_name().and_then(mac_from_uniq),
             vendor: desc.vendor,
             product: desc.product,
             usb: dev.input_id().bus_type().0 == BUS_USB,
         };
         tracing::info!(
-            "manette détectée : {} ({}) {}",
-            info.name,
-            info.mac.as_deref().unwrap_or("USB"),
-            key
+            "{}",
+            trf!(
+                "manette détectée : {} ({}) {}",
+                "controller detected: {} ({}) {}",
+                info.name,
+                info.mac.as_deref().unwrap_or("USB"),
+                key
+            )
         );
         let (cmd_tx, cmd_rx) = mpsc::channel(4);
         self.devices
@@ -173,7 +181,7 @@ impl Inputs {
             let _ = tx.send(InputMsg::Added(info)).await;
             read_loop(stream, layout, &key, &tx, cmd_rx).await;
             devices.lock().unwrap().remove(&key);
-            tracing::info!("manette retirée : {key}");
+            tracing::info!("{}", trf!("manette retirée : {key}", "controller removed: {key}"));
             let _ = tx.send(InputMsg::Removed { path: key }).await;
         });
         Ok(true)
@@ -237,11 +245,11 @@ async fn read_loop(
                     match stream.device_mut().upload_ff_effect(data) {
                         Ok(mut e) => {
                             if let Err(err) = e.play(1) {
-                                tracing::debug!("vibration : {err}");
+                                tracing::debug!("{}", trf!("vibration : {err}", "rumble: {err}"));
                             }
                             _effect = Some(e);
                         }
-                        Err(err) => tracing::debug!("vibration non disponible : {err}"),
+                        Err(err) => tracing::debug!("{}", trf!("vibration non disponible : {err}", "rumble not available: {err}")),
                     }
                 }
                 None => return,

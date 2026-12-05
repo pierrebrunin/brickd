@@ -114,6 +114,13 @@ violet. brickd ne télécharge aucun firmware. Pour une archive Pybricks
 Un hub sous Pybricks se pilote avec le type `pybricks`, après avoir téléversé
 une fois `packaging/pybricks/brickd_hub.py` sur le hub.
 
+## Langue
+
+Messages en français si la langue du système est le français, en anglais
+sinon (`LC_ALL`, `LC_MESSAGES`, `LANG`, puis `/etc/locale.conf` pour le
+service). Pour forcer : `BRICKD_LANG=en brickctl …`, ou `language = "en"`
+dans `/etc/brickd/brickd.toml` pour le démon.
+
 ## Configuration
 
 Fichiers TOML lisibles et modifiables à la main (`brickctl creation edit`

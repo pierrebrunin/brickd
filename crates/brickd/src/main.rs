@@ -1,6 +1,9 @@
 //! brickd : démon qui pilote des hubs Bluetooth (LEGO Powered Up…) avec des
 //! manettes de jeu. Se configure avec `brickctl`.
 
+#[macro_use]
+extern crate brick_core;
+
 mod bt;
 mod daemon;
 mod firmware;
@@ -52,14 +55,12 @@ async fn main() -> Result<()> {
     }
     if std::env::args().any(|a| a == "--help" || a == "-h") {
         println!(
-            "brickd {} — pilote des hubs Bluetooth avec des manettes.\n\n\
-             Se lance comme service (systemctl start brickd) et se configure avec brickctl.\n\n\
-             Variables d'environnement :\n  \
-             BRICKD_CONFIG_DIR  configuration (défaut /etc/brickd)\n  \
-             BRICKD_STATE_DIR   état (défaut /var/lib/brickd)\n  \
-             BRICKD_SOCKET      socket de contrôle (défaut /run/brickd/brickd.sock)\n  \
-             BRICKD_LOG         filtre de journalisation (ex. brickd=debug)",
-            brick_core::VERSION
+            "{}",
+            trf!(
+                "brickd {} — pilote des hubs Bluetooth avec des manettes.\n\nSe lance comme service (systemctl start brickd) et se configure avec brickctl.\n\nVariables d'environnement :\n  BRICKD_CONFIG_DIR  configuration (défaut /etc/brickd)\n  BRICKD_STATE_DIR   état (défaut /var/lib/brickd)\n  BRICKD_SOCKET      socket de contrôle (défaut /run/brickd/brickd.sock)\n  BRICKD_LOG         filtre de journalisation (ex. brickd=debug)",
+                "brickd {} — drives Bluetooth hubs with gamepads.\n\nRuns as a service (systemctl start brickd) and is configured with brickctl.\n\nEnvironment variables:\n  BRICKD_CONFIG_DIR  configuration (default /etc/brickd)\n  BRICKD_STATE_DIR   state (default /var/lib/brickd)\n  BRICKD_SOCKET      control socket (default /run/brickd/brickd.sock)\n  BRICKD_LOG         log filter (e.g. brickd=debug)\n  BRICKD_LANG        message language (fr or en; default: system locale)",
+                brick_core::VERSION
+            )
         );
         return Ok(());
     }
@@ -71,8 +72,18 @@ async fn main() -> Result<()> {
             config::Settings::default()
         }
     };
+    if let Some(l) = settings
+        .language
+        .as_deref()
+        .and_then(brick_core::i18n::Lang::from_locale)
+    {
+        brick_core::i18n::set(l);
+    }
     init_logging(&settings.log_level);
-    tracing::info!("brickd {} démarre", brick_core::VERSION);
+    tracing::info!(
+        "{}",
+        trf!("brickd {} démarre", "brickd {} starting", brick_core::VERSION)
+    );
 
     let bt = bt::Bt::new(settings.adapter.as_deref()).await?;
     // Agent d'appairage « sans saisie » : suffisant pour les manettes.
@@ -86,7 +97,13 @@ async fn main() -> Result<()> {
     {
         Ok(h) => Some(h),
         Err(e) => {
-            tracing::warn!("agent d'appairage non enregistré : {e}");
+            tracing::warn!(
+                "{}",
+                trf!(
+                    "agent d'appairage non enregistré : {e}",
+                    "pairing agent not registered: {e}"
+                )
+            );
             None
         }
     };
@@ -99,7 +116,14 @@ async fn main() -> Result<()> {
     d.load(state.active_creation.clone());
 
     let listener = server::bind(&config::paths::socket())?;
-    tracing::info!("socket de contrôle : {}", config::paths::socket().display());
+    tracing::info!(
+        "{}",
+        trf!(
+            "socket de contrôle : {}",
+            "control socket: {}",
+            config::paths::socket().display()
+        )
+    );
     tokio::spawn(server::serve(d.clone(), listener));
     tokio::spawn(d.clone().run(input_rx));
 
@@ -112,12 +136,15 @@ async fn main() -> Result<()> {
             _ = term.recv() => break,
             _ = tokio::signal::ctrl_c() => break,
             _ = hup.recv() => {
-                tracing::info!("rechargement de la configuration");
+                tracing::info!("{}", tr!("rechargement de la configuration", "reloading the configuration"));
                 d.reload();
             }
         }
     }
-    tracing::info!("arrêt : moteurs à zéro");
+    tracing::info!(
+        "{}",
+        tr!("arrêt : moteurs à zéro", "stopping: motors set to zero")
+    );
     let _ = sd_notify::notify(&[sd_notify::NotifyState::Stopping]);
     d.shutdown().await;
     let _ = std::fs::remove_file(config::paths::socket());

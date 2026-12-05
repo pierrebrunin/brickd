@@ -88,7 +88,7 @@ impl Protocol for Pybricks {
                     // 6 piles : 6,0 V vides, 9,0 V neuves.
                     status.battery = Some((((mv - 6000.0) / 3000.0).clamp(0.0, 1.0) * 100.0) as u8);
                 } else if line.starts_with("ready") {
-                    tracing::info!(hub = %status.name, "programme Pybricks : {line}");
+                    tracing::info!(hub = %status.name, "{}", trf!("programme Pybricks : {line}", "Pybricks program: {line}"));
                 }
             }
             if self.stdout.len() > 256 {

@@ -236,6 +236,15 @@ pub struct PortDevice {
     pub label: String,
 }
 
+impl PortDevice {
+    /// Libellé dans la langue de l'appelant (`label` est dans celle du démon).
+    pub fn display_label(&self) -> String {
+        crate::catalog::lwp3_io_name(self.io_type)
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.label.clone())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HubStatus {
     pub name: String,

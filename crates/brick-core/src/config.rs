@@ -66,6 +66,9 @@ pub struct Settings {
     /// Accepter aussi claviers et pavés numériques comme manettes
     /// (touches nommées `raw:key:…`). Désactivé par défaut.
     pub keyboards: bool,
+    /// Langue des messages du démon (`fr`, `en`). Par défaut : la locale
+    /// du système.
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +95,7 @@ impl Default for Settings {
             rumble: true,
             log_level: "info".into(),
             keyboards: false,
+            language: None,
         }
     }
 }

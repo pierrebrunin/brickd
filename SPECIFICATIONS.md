@@ -653,7 +653,7 @@ Home Assistant sans toucher au démon.
 | Robustesse | 24 h de fonctionnement avec déconnexions répétées sans fuite |
 | Journaux | journald, niveaux configurables, `brickctl service logs` |
 | Tests | Pilote de hub simulé + manette virtuelle (`uinput`) pour les tests d'intégration sans matériel |
-| Langue | CLI en français et anglais (`LANG`) |
+| Langue | Messages (CLI, aide, journaux du démon, installation) en français si la locale est française, en anglais sinon : `BRICKD_LANG`, puis `LC_ALL` / `LC_MESSAGES` / `LANG`, puis `/etc/locale.conf` ; réglage `language = "fr"` ou `"en"` dans `brickd.toml` pour le démon |
 
 ---
 

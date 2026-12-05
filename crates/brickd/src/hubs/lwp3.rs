@@ -150,7 +150,13 @@ impl Protocol for Lwp3 {
             Some(Message::AttachedIo { port, event }) => {
                 match event {
                     IoEvent::Attached { io_type } => {
-                        tracing::debug!("port {port:#04x} : appareil {io_type:#06x} branché");
+                        tracing::debug!(
+                            "{}",
+                            trf!(
+                                "port {port:#04x} : appareil {io_type:#06x} branché",
+                                "port {port:#04x}: device {io_type:#06x} attached"
+                            )
+                        );
                         self.attached.insert(port, io_type);
                         // Servo à position absolue : on lit la position pour
                         // aligner le zéro de l'encodeur sur le repère du moteur.
@@ -173,7 +179,13 @@ impl Protocol for Lwp3 {
             Some(Message::PortValue { port, data }) => {
                 if self.pending_apos.remove(&port) && data.len() >= 2 {
                     let apos = i16::from_le_bytes([data[0], data[1]]) as i32;
-                    tracing::debug!("port {port:#04x} : position absolue {apos}°");
+                    tracing::debug!(
+                        "{}",
+                        trf!(
+                            "port {port:#04x} : position absolue {apos}°",
+                            "port {port:#04x}: absolute position {apos}°"
+                        )
+                    );
                     out.push(lwp3::input_format_setup(port, MODE_APOS, 1, false));
                     out.push(lwp3::preset_encoder(port, apos));
                     if let Some(p) = self.servos.get(&port) {
@@ -200,7 +212,13 @@ impl Protocol for Lwp3 {
                 _ => {}
             },
             Some(Message::Error { command, code }) => {
-                tracing::debug!("hub : erreur {code:#04x} sur la commande {command:#04x}");
+                tracing::debug!(
+                    "{}",
+                    trf!(
+                        "hub : erreur {code:#04x} sur la commande {command:#04x}",
+                        "hub: error {code:#04x} on command {command:#04x}"
+                    )
+                );
             }
             _ => {}
         }

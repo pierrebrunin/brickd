@@ -85,7 +85,7 @@ pub fn status() -> Result<()> {
                 println!(
                     "  {:<12} {}",
                     "",
-                    ui::dim(trf!("port {} : {}", "port {}: {}", d.port, d.label))
+                    ui::dim(trf!("port {} : {}", "port {}: {}", d.port, d.display_label()))
                 );
             }
             if let Some(e) = &h.last_error

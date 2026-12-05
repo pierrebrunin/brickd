@@ -507,7 +507,7 @@ pub fn run(creation: Option<String>, cmd: HubCmd) -> Result<()> {
                     h.address.clone().unwrap_or_default()
                 );
                 for (p, ch) in &h.channels {
-                    let mut s = format!("    {p} : {}", ch.kind.label());
+                    let mut s = trf!("    {p} : {}", "    {p}: {}", ch.kind.label());
                     if ch.invert {
                         s.push_str(tr!(" (inversé)", " (reversed)"));
                     }
@@ -540,7 +540,10 @@ pub fn run(creation: Option<String>, cmd: HubCmd) -> Result<()> {
                 );
             }
             for d in &st.devices {
-                println!("{}", trf!("  port {} : {}", "  port {}: {}", d.port, d.label));
+                println!(
+                    "{}",
+                    trf!("  port {} : {}", "  port {}: {}", d.port, d.display_label())
+                );
             }
             release(&t.address);
             Ok(())

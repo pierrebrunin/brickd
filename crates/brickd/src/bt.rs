@@ -43,29 +43,40 @@ impl Drop for DiscoveryGuard {
             && let Some(t) = d.task.take()
         {
             t.abort();
-            tracing::debug!("découverte Bluetooth arrêtée");
+            tracing::debug!(
+                "{}",
+                tr!("découverte Bluetooth arrêtée", "Bluetooth discovery stopped")
+            );
         }
     }
 }
 
 impl Bt {
     pub async fn new(adapter_name: Option<&str>) -> Result<Bt> {
-        let session = Session::new()
-            .await
-            .context("connexion à BlueZ impossible (bluetooth.service est-il démarré ?)")?;
+        let session = Session::new().await.context(tr!(
+            "connexion à BlueZ impossible (bluetooth.service est-il démarré ?)",
+            "cannot connect to BlueZ (is bluetooth.service running?)"
+        ))?;
         let adapter = match adapter_name {
             Some(n) => session.adapter(n)?,
             None => session
                 .default_adapter()
                 .await
-                .context("aucun adaptateur Bluetooth")?,
+                .context(tr!("aucun adaptateur Bluetooth", "no Bluetooth adapter"))?,
         };
         if !adapter.is_powered().await.unwrap_or(false) {
-            tracing::info!("allumage de l'adaptateur {}", adapter.name());
-            adapter
-                .set_powered(true)
-                .await
-                .context("impossible d'allumer l'adaptateur Bluetooth")?;
+            tracing::info!(
+                "{}",
+                trf!(
+                    "allumage de l'adaptateur {}",
+                    "powering on adapter {}",
+                    adapter.name()
+                )
+            );
+            adapter.set_powered(true).await.context(tr!(
+                "impossible d'allumer l'adaptateur Bluetooth",
+                "cannot power on the Bluetooth adapter"
+            ))?;
         }
         adapter
             .set_discovery_filter(DiscoveryFilter {
@@ -95,7 +106,10 @@ impl Bt {
                 loop {
                     match adapter.discover_devices_with_changes().await {
                         Ok(stream) => {
-                            tracing::debug!("découverte Bluetooth démarrée");
+                            tracing::debug!(
+                                "{}",
+                                tr!("découverte Bluetooth démarrée", "Bluetooth discovery started")
+                            );
                             let mut stream = std::pin::pin!(stream);
                             while let Some(ev) = stream.next().await {
                                 if let AdapterEvent::DeviceAdded(addr) = ev {
@@ -103,7 +117,13 @@ impl Bt {
                                 }
                             }
                         }
-                        Err(e) => tracing::warn!("découverte Bluetooth impossible : {e}"),
+                        Err(e) => tracing::warn!(
+                            "{}",
+                            trf!(
+                                "découverte Bluetooth impossible : {e}",
+                                "Bluetooth discovery failed: {e}"
+                            )
+                        ),
                     }
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 }
@@ -123,8 +143,15 @@ impl Bt {
 }
 
 pub fn parse_addr(s: &str) -> Result<Address> {
-    s.parse()
-        .map_err(|_| anyhow::anyhow!("adresse Bluetooth invalide : {s}"))
+    s.parse().map_err(|_| {
+        anyhow::anyhow!(
+            "{}",
+            trf!(
+                "adresse Bluetooth invalide : {s}",
+                "invalid Bluetooth address: {s}"
+            )
+        )
+    })
 }
 
 pub fn fmt_addr(a: Address) -> String {

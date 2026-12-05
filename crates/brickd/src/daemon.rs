@@ -83,11 +83,15 @@ pub fn config_alias(c: &Creation, dev: &GamepadDev) -> Option<String> {
 }
 
 pub fn hub_spec(name: &str, h: &config::HubConfig) -> Result<HubSpec> {
-    let address = bt::parse_addr(
-        h.address
-            .as_deref()
-            .ok_or_else(|| anyhow!("hub « {name} » : adresse manquante"))?,
-    )?;
+    let address = bt::parse_addr(h.address.as_deref().ok_or_else(|| {
+        anyhow!(
+            "{}",
+            trf!(
+                "hub « {name} » : adresse manquante",
+                "hub “{name}”: address missing"
+            )
+        )
+    })?)?;
     let channels = h
         .channels
         .iter()
@@ -164,7 +168,7 @@ impl Daemon {
             core.engine = None;
             core.hubs.clear();
             core.remotes.clear();
-            tracing::info!("aucune création active");
+            tracing::info!("{}", tr!("aucune création active", "no active creation"));
             return;
         };
         let creation = match config::load_creation(&name) {
@@ -186,7 +190,7 @@ impl Daemon {
             .collect();
         if !errors.is_empty() {
             for e in &errors {
-                tracing::error!("création « {name} » : {e}");
+                tracing::error!("{}", trf!("création « {name} » : {e}", "creation “{name}”: {e}"));
             }
             core.creation_error = Some(errors.join(" ; "));
             core.issues = issues;
@@ -224,7 +228,7 @@ impl Daemon {
                 }
                 Err(e) => core.issues.push(Issue {
                     error: true,
-                    message: format!("hub « {hname} » : {e:#}"),
+                    message: trf!("hub « {hname} » : {e:#}", "hub “{hname}”: {e:#}"),
                 }),
             }
         }
@@ -260,7 +264,7 @@ impl Daemon {
                 }
                 Err(e) => core.issues.push(Issue {
                     error: true,
-                    message: format!("télécommande « {alias} » : {e:#}"),
+                    message: trf!("télécommande « {alias} » : {e:#}", "remote “{alias}”: {e:#}"),
                 }),
             }
         }
@@ -269,8 +273,12 @@ impl Daemon {
         let profile = state.active_profiles.get(&name).map(String::as_str);
         let engine = Engine::new(creation, settings.emergency_stop.as_ref(), profile);
         tracing::info!(
-            "création « {name} » chargée, profil « {} »",
-            engine.active_profile().unwrap_or("-")
+            "{}",
+            trf!(
+                "création « {name} » chargée, profil « {} »",
+                "creation “{name}” loaded, profile “{}”",
+                engine.active_profile().unwrap_or("-")
+            )
         );
         core.engine = Some(engine);
 
@@ -289,7 +297,10 @@ impl Daemon {
         if let Some(n) = &name
             && !config::paths::creation_file(n).exists()
         {
-            return Err(anyhow!("création « {n} » introuvable"));
+            return Err(anyhow!(
+                "{}",
+                trf!("création « {n} » introuvable", "creation “{n}” not found")
+            ));
         }
         let mut st = config::load_state();
         st.active_creation = name.clone();
@@ -356,9 +367,12 @@ impl Daemon {
             let e = core
                 .engine
                 .as_mut()
-                .ok_or_else(|| anyhow!("aucune création active"))?;
+                .ok_or_else(|| anyhow!("{}", tr!("aucune création active", "no active creation")))?;
             if !e.creation().profiles.contains_key(name) {
-                return Err(anyhow!("profil « {name} » inconnu"));
+                return Err(anyhow!(
+                    "{}",
+                    trf!("profil « {name} » inconnu", "unknown profile “{name}”")
+                ));
             }
             e.set_profile(name)
         };
@@ -372,9 +386,16 @@ impl Daemon {
             let e = core
                 .engine
                 .as_mut()
-                .ok_or_else(|| anyhow!("aucune création active"))?;
-            e.start_sequence(name, Instant::now())
-                .ok_or_else(|| anyhow!("séquence « {name} » introuvable ou vide"))?
+                .ok_or_else(|| anyhow!("{}", tr!("aucune création active", "no active creation")))?;
+            e.start_sequence(name, Instant::now()).ok_or_else(|| {
+                anyhow!(
+                    "{}",
+                    trf!(
+                        "séquence « {name} » introuvable ou vide",
+                        "sequence “{name}” not found or empty"
+                    )
+                )
+            })?
         };
         self.effects(vec![fx]);
         Ok(())
@@ -422,23 +443,27 @@ impl Daemon {
         for f in fx {
             match f {
                 Effect::ProfileChanged(p) => {
-                    tracing::info!("profil « {p} »");
+                    tracing::info!("{}", trf!("profil « {p} »", "profile “{p}”"));
                     let creation = self.core.lock().unwrap().creation.clone();
                     if let Some(c) = creation {
                         let mut st = config::load_state();
                         st.active_profiles.insert(c, p);
                         if let Err(e) = config::save_state(&st) {
-                            tracing::warn!("état non enregistré : {e}");
+                            tracing::warn!("{}", trf!("état non enregistré : {e}", "state not saved: {e}"));
                         }
                     }
                     self.rumble_all(Duration::from_millis(150));
                 }
                 Effect::StopAll => {
-                    tracing::warn!("arrêt général");
+                    tracing::warn!("{}", tr!("arrêt général", "emergency stop"));
                     self.rumble_all(Duration::from_millis(400));
                 }
-                Effect::SequenceStarted(s) => tracing::info!("séquence « {s} » lancée"),
-                Effect::SequenceFinished(s) => tracing::info!("séquence « {s} » terminée"),
+                Effect::SequenceStarted(s) => {
+                    tracing::info!("{}", trf!("séquence « {s} » lancée", "sequence “{s}” started"))
+                }
+                Effect::SequenceFinished(s) => {
+                    tracing::info!("{}", trf!("séquence « {s} » terminée", "sequence “{s}” finished"))
+                }
                 Effect::StepperMove { channel, degrees } => {
                     let hub = self.core.lock().unwrap().hubs.get(&channel.hub).cloned();
                     if let Some(h) = hub {
@@ -484,7 +509,15 @@ impl Daemon {
             InputMsg::Added(dev) => {
                 let mut core = self.core.lock().unwrap();
                 let alias = core.alias_for(&dev);
-                tracing::info!("manette « {alias} » : {} ({})", dev.name, dev.path);
+                tracing::info!(
+                    "{}",
+                    trf!(
+                        "manette « {alias} » : {} ({})",
+                        "controller “{alias}”: {} ({})",
+                        dev.name,
+                        dev.path
+                    )
+                );
                 core.devices.insert(dev.path.clone(), (dev, alias));
             }
             InputMsg::Event { path, control, value } => {
@@ -515,7 +548,14 @@ impl Daemon {
                 if let Some((dev, alias)) = core.devices.remove(&path) {
                     let still = core.devices.values().any(|(_, a)| *a == alias);
                     if !still {
-                        tracing::warn!("manette « {alias} » perdue ({}) : arrêt de ses canaux", dev.name);
+                        tracing::warn!(
+                            "{}",
+                            trf!(
+                                "manette « {alias} » perdue ({}) : arrêt de ses canaux",
+                                "controller “{alias}” lost ({}): stopping its channels",
+                                dev.name
+                            )
+                        );
                         if let Some(e) = core.engine.as_mut() {
                             e.controller_lost(&alias);
                         }
@@ -569,7 +609,13 @@ impl Daemon {
                             .map(|(ch, _)| ch.clone())
                             .collect();
                         e.stop(&channels);
-                        tracing::warn!("hub « {n} » perdu : ses canaux sont remis à zéro");
+                        tracing::warn!(
+                            "{}",
+                            trf!(
+                                "hub « {n} » perdu : ses canaux sont remis à zéro",
+                                "hub “{n}” lost: its channels are reset to zero"
+                            )
+                        );
                     }
                 }
             }
