@@ -163,6 +163,12 @@ impl DeviceDesc {
     pub fn has_abs(&self, a: u16) -> bool {
         self.abs.iter().any(|(c, _)| *c == a)
     }
+    /// Le périphérique est-il un clavier (touches A, Z et Entrée) ?
+    pub fn is_keyboard(&self) -> bool {
+        // KEY_Q = 16, KEY_A = 30, KEY_ENTER = 28 ; KEY_KP0 = 82 pour les pavés numériques.
+        (self.has_key(16) && self.has_key(30) && self.has_key(28)) || (self.has_key(82) && self.has_key(96))
+    }
+
     /// Le périphérique ressemble-t-il à une manette de jeu ?
     pub fn is_gamepad(&self) -> bool {
         let gamepad_buttons = self.has_key(code::BTN_SOUTH);

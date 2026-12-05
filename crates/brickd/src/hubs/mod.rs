@@ -6,6 +6,7 @@
 //! connexion, la reprise après déconnexion et le failsafe sont communs.
 
 pub mod lwp3;
+pub mod thirdparty;
 
 use crate::bt::{self, Bt};
 use crate::input::{GamepadDev, InputMsg};
@@ -93,16 +94,18 @@ pub fn protocol_for(spec: &HubSpec) -> Option<Box<dyn Protocol>> {
     if spec.kind.is_lwp3() {
         return Some(Box::new(lwp3::Lwp3::new(spec)));
     }
-    None
+    Some(match spec.kind {
+        HubKind::Sbrick | HubKind::SbrickPlus => Box::new(thirdparty::Sbrick::new()),
+        HubKind::Buwizz2 | HubKind::Buwizz3 => Box::new(thirdparty::Buwizz::new(spec.kind)),
+        HubKind::CircuitCubes => Box::new(thirdparty::CircuitCubes),
+        HubKind::LegoWedo2 => Box::new(thirdparty::Wedo2),
+        _ => return None,
+    })
 }
 
 /// Reconnaissance des hubs non LWP3 à partir de leurs annonces.
-pub fn classify_other(
-    _uuids: &HashSet<Uuid>,
-    _mdata: &HashMap<u16, Vec<u8>>,
-    _name: &str,
-) -> Option<HubKind> {
-    None
+pub fn classify_other(uuids: &HashSet<Uuid>, mdata: &HashMap<u16, Vec<u8>>, name: &str) -> Option<HubKind> {
+    thirdparty::classify(uuids, mdata, name)
 }
 
 /// Commandes ponctuelles envoyées à la tâche d'un hub.

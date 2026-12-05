@@ -85,7 +85,8 @@ fn describe(dev: &Device) -> DeviceDesc {
 
 impl Inputs {
     /// Lance la surveillance de /dev/input.
-    pub fn start(tx: mpsc::Sender<InputMsg>) -> Inputs {
+    /// `keyboards` : accepter aussi les claviers.
+    pub fn start(tx: mpsc::Sender<InputMsg>, keyboards: bool) -> Inputs {
         let inputs = Inputs {
             devices: Arc::new(Mutex::new(HashMap::new())),
         };
@@ -111,7 +112,7 @@ impl Inputs {
                     if ignored.contains(p) || me.devices.lock().unwrap().contains_key(&key) {
                         continue;
                     }
-                    match me.open(p, tx.clone()) {
+                    match me.open(p, tx.clone(), keyboards) {
                         Ok(true) => {}
                         Ok(false) => {
                             ignored.insert(p.clone());
@@ -139,10 +140,10 @@ impl Inputs {
     }
 
     /// Ouvre un périphérique ; `Ok(false)` si ce n'est pas une manette.
-    fn open(&self, path: &Path, tx: mpsc::Sender<InputMsg>) -> std::io::Result<bool> {
+    fn open(&self, path: &Path, tx: mpsc::Sender<InputMsg>, keyboards: bool) -> std::io::Result<bool> {
         let dev = Device::open(path)?;
         let desc = describe(&dev);
-        if !desc.is_gamepad() {
+        if !desc.is_gamepad() && !(keyboards && desc.is_keyboard()) {
             return Ok(false);
         }
         let layout = Layout::for_device(&desc);

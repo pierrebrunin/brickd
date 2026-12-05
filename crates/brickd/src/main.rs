@@ -91,7 +91,7 @@ async fn main() -> Result<()> {
     };
 
     let (input_tx, input_rx) = tokio::sync::mpsc::channel(1024);
-    let inputs = input::Inputs::start(input_tx.clone());
+    let inputs = input::Inputs::start(input_tx.clone(), settings.keyboards);
     let d = Arc::new(daemon::Daemon::new(bt, inputs, settings, input_tx));
 
     let state = config::load_state();

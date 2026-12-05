@@ -63,6 +63,9 @@ pub struct Settings {
     pub rumble: bool,
     /// Niveau de journalisation (`error`, `warn`, `info`, `debug`, `trace`).
     pub log_level: String,
+    /// Accepter aussi claviers et pavés numériques comme manettes
+    /// (touches nommées `raw:key:…`). Désactivé par défaut.
+    pub keyboards: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,6 +91,7 @@ impl Default for Settings {
             }),
             rumble: true,
             log_level: "info".into(),
+            keyboards: false,
         }
     }
 }
