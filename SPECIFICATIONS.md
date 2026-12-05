@@ -106,6 +106,7 @@ Exigences liées :
 | **Séquences** | Suite d'étapes (canal, valeur, durée), en boucle ou non | P2 |
 | **Multi-manettes** | Plusieurs manettes simultanées, chacune liée à une création/profil | P2 |
 | **Import** | Import d'une création exportée depuis BrickController 2 (si le format JSON le permet) | P3 |
+| **Firmware** | Mise à jour / remplacement du firmware des hubs LEGO (§5.6) : firmware LEGO d'origine ou autre (Pybricks…), à partir d'un fichier fourni | P3 |
 
 ---
 
@@ -554,6 +555,33 @@ Points clés :
 Enchaîne : vérifications (`doctor`) → création → hubs → manette → mapping →
 installation et activation du service → test final.
 
+
+### 5.6 Firmware des hubs (`brickctl hub firmware`)
+
+Les hubs LEGO LWP3 (City, Technic, Move, Spike Essential) ont un chargeur
+d'amorçage (*bootloader*) accessible en BLE : hub éteint, appui long sur le
+bouton jusqu'au clignotement violet. Il expose son propre service GATT
+(`00001625-1212-efde-1623-785feabcd123`) qui permet d'effacer et d'écrire la
+mémoire flash. C'est ce qu'utilisent les outils de Pybricks.
+
+```
+brickctl hub firmware info <hub>            # version actuelle (propriété LWP3 0x03)
+brickctl hub firmware flash <fichier> [--hub <adresse>]
+```
+
+- Formats acceptés : archive Pybricks (`firmware.zip` + `firmware.metadata.json`),
+  image binaire brute (`.bin`) d'un firmware LEGO ou autre.
+- brickd ne télécharge ni ne redistribue de firmware : l'utilisateur fournit
+  le fichier. L'assistant vérifie que l'image correspond au modèle de hub
+  (identifiant de hub annoncé par le bootloader, taille de la flash).
+- Le démon suspend le pilotage du hub pendant l'opération, affiche la
+  progression, puis vérifie la somme de contrôle avant de redémarrer le hub.
+- Un hub passé sous un autre firmware que LWP3 n'est plus pilotable en LWP3 :
+  l'assistant prévient et propose de le retirer des créations, ou de le
+  déclarer comme hub `pybricks` (pilote du lot 4).
+- Niveau : expérimental. Une coupure pendant l'écriture laisse le hub en
+  mode bootloader, d'où l'on peut toujours relancer l'écriture.
+
 ---
 
 ## 6. Intégration système
@@ -633,7 +661,7 @@ Home Assistant sans toucher au démon.
 | **1 — MVP** | Démon + systemd, LWP3 validé sur le **City Hub 88009** (moteur de train 88011, lumières 88005, moteurs simples), reprise de la **manette Xbox déjà appairée** (`44:16:22:FE:D8:D4`), associations bouton/axe, **mode train par crans**, failsafe, `hub add`, `controller add`, `map` avec apprentissage, `status`, `monitor`, `doctor`. **Les interfaces `HubFactory` / `HubDriver` / `InputSource` sont posées dès ce lot**, ainsi que les pilotes simulés de test, pour que les lots suivants n'ajoutent que des pilotes |
 | **2** | Famille LEGO : Technic Hub 88012, Move Hub 88006, train Duplo, télécommande 88010. Toutes les manettes evdev avec la base SDL GameControllerDB (Xbox USB, PlayStation, Nintendo, 8BitDo…). Servos et pas à pas, profils multiples et bascule, modèles |
 | **3** | SBrick / SBrick Plus, BuWizz 2 / 3, Circuit Cubes, séquences, multi-manettes, clavier et joysticks |
-| **4** | Hubs par *advertising* (Mould King, CaDA), PFx Brick, Spike, WeDo 2.0, Pybricks, gyroscopes des manettes, import BrickController 2 |
+| **4** | Mise à jour du firmware des hubs LEGO (§5.6), hubs par *advertising* (Mould King, CaDA), PFx Brick, Spike, WeDo 2.0, Pybricks, gyroscopes des manettes, import BrickController 2 |
 
 La cible de référence (88009 + Xbox) reste testée sur le matériel réel à
 chaque lot : une régression sur ce couple bloque la version.
