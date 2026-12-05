@@ -69,6 +69,10 @@ pub struct Settings {
     /// Langue des messages du démon (`fr`, `en`). Par défaut : la locale
     /// du système.
     pub language: Option<String>,
+    /// Éteint un hub resté inactif ce nombre de minutes (aucune commande de
+    /// manette, aucun moteur en marche) ; 0 : jamais. Un hub connecté ne
+    /// s'éteint pas de lui-même.
+    pub idle_off_min: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,6 +100,7 @@ impl Default for Settings {
             log_level: "info".into(),
             keyboards: false,
             language: None,
+            idle_off_min: 10,
         }
     }
 }

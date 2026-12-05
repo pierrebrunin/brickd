@@ -101,6 +101,11 @@ Sécurité : si la manette se déconnecte, ses moteurs s'arrêtent ; maintenir l
 bouton Xbox une seconde arrête tout ; l'arrêt du service remet tous les
 moteurs à zéro.
 
+Piles : un hub connecté ne s'éteint pas de lui-même. brickd l'éteint après
+10 minutes sans commande de manette ni moteur en marche (`idle_off_min` dans
+`brickd.toml`, 0 pour ne jamais l'éteindre) ; un appui sur son bouton le
+rallume et brickd s'y reconnecte.
+
 ## Firmware des hubs LEGO (expérimental)
 
 ```sh

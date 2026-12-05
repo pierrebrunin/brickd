@@ -6,9 +6,9 @@
 use crate::input::GamepadDev;
 use brick_core::config::{ChannelRef, ControllerType, Creation};
 use brick_core::engine::{Effect, Engine};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Ce que le pilotage attend d'un hub.
 pub trait HubLink: Send + Sync {
@@ -26,6 +26,12 @@ pub struct Control {
     pub devices: BTreeMap<String, (GamepadDev, String)>,
     extra: usize,
     hub_was_connected: HashMap<String, bool>,
+    /// Extinction des hubs inactifs (`None` : jamais).
+    pub idle_off: Option<Duration>,
+    /// Dernière activité (commande de manette ou moteur en marche) par hub.
+    last_activity: HashMap<String, Instant>,
+    /// Hubs à qui l'extinction a déjà été demandée (jusqu'à leur retour).
+    switched_off: HashSet<String>,
 }
 
 /// Événement d'entrée reçu, avec l'alias de la manette.
@@ -42,6 +48,8 @@ pub struct Tick {
     pub values: BTreeMap<ChannelRef, f32>,
     /// Hubs perdus pendant ce cycle (leurs canaux ont été remis à zéro).
     pub lost_hubs: Vec<String>,
+    /// Hubs inactifs depuis trop longtemps : à éteindre.
+    pub idle_hubs: Vec<String>,
 }
 
 impl Control {
@@ -88,6 +96,17 @@ impl Control {
     pub fn input(&mut self, path: &str, control: &str, value: f32, now: Instant) -> Option<Input> {
         let (dev, alias) = self.devices.get(path)?;
         let (alias, device) = (alias.clone(), dev.mac.clone().unwrap_or_else(|| path.to_string()));
+        // Quelqu'un tient la manette : aucun hub n'est inactif. Le bruit
+        // d'un stick au repos ne compte pas.
+        let significant = match brick_core::controls::kind(control) {
+            brick_core::controls::ControlKind::Button => true,
+            _ => value.abs() > 0.2,
+        };
+        if significant {
+            for t in self.last_activity.values_mut() {
+                *t = now;
+            }
+        }
         let effects = if self.paused() {
             vec![]
         } else {
@@ -124,8 +143,16 @@ impl Control {
         for (n, h) in hubs {
             let c = h.is_connected();
             let was = self.hub_was_connected.insert(n.clone(), c).unwrap_or(false);
+            if c && !was {
+                // (Re)connexion : le délai d'inactivité repart de zéro.
+                self.last_activity.insert(n.clone(), now);
+                self.switched_off.remove(n);
+            }
             if was && !c {
-                lost_hubs.push(n.clone());
+                // Éteint par brickd pour inactivité : pas une perte.
+                if !self.switched_off.contains(n) {
+                    lost_hubs.push(n.clone());
+                }
                 if let Some(e) = self.engine.as_mut() {
                     let channels: Vec<_> = e
                         .channels()
@@ -152,13 +179,30 @@ impl Control {
                 .or_default()
                 .insert(c.port.clone(), *v);
         }
+        let mut idle_hubs = vec![];
         for (name, h) in hubs {
-            h.set_targets(per_hub.remove(name).unwrap_or_default());
+            let t = per_hub.remove(name).unwrap_or_default();
+            if t.values().any(|v| *v != 0.0) {
+                self.last_activity.insert(name.clone(), now);
+            }
+            h.set_targets(t);
+            if let Some(limit) = self.idle_off
+                && h.is_connected()
+                && !self.switched_off.contains(name)
+                && self
+                    .last_activity
+                    .get(name)
+                    .is_some_and(|t| now.saturating_duration_since(*t) >= limit)
+            {
+                self.switched_off.insert(name.clone());
+                idle_hubs.push(name.clone());
+            }
         }
         Tick {
             effects,
             values,
             lost_hubs,
+            idle_hubs,
         }
     }
 
@@ -367,6 +411,87 @@ mode = "toggle"
         ctl.tick(now, &hubs);
         assert_eq!(hub.port("A"), 0.0);
         assert_eq!(hub.port("B"), 0.0);
+    }
+
+    #[test]
+    fn hub_inactif_eteint() {
+        let (mut ctl, hubs, hub) = setup();
+        ctl.idle_off = Some(Duration::from_secs(600));
+        let t0 = Instant::now();
+        assert!(ctl.tick(t0, &hubs).idle_hubs.is_empty());
+        // Une commande de manette repousse l'extinction.
+        ctl.input(PAD, "A", 1.0, t0 + Duration::from_secs(500));
+        ctl.input(PAD, "A", 0.0, t0 + Duration::from_secs(500));
+        ctl.input(PAD, "A", 1.0, t0 + Duration::from_secs(500));
+        ctl.input(PAD, "A", 0.0, t0 + Duration::from_secs(500));
+        assert!(
+            ctl.tick(t0 + Duration::from_secs(700), &hubs)
+                .idle_hubs
+                .is_empty()
+        );
+        let t = ctl.tick(t0 + Duration::from_secs(1101), &hubs);
+        assert_eq!(t.idle_hubs, ["loco"]);
+        // Demandé une seule fois.
+        assert!(
+            ctl.tick(t0 + Duration::from_secs(1200), &hubs)
+                .idle_hubs
+                .is_empty()
+        );
+        // Le hub s'éteint : ce n'est pas signalé comme une perte.
+        hub.connected.store(false, Ordering::Relaxed);
+        assert!(
+            ctl.tick(t0 + Duration::from_secs(1201), &hubs)
+                .lost_hubs
+                .is_empty()
+        );
+        // Rallumé : le délai repart de zéro.
+        hub.connected.store(true, Ordering::Relaxed);
+        assert!(
+            ctl.tick(t0 + Duration::from_secs(1300), &hubs)
+                .idle_hubs
+                .is_empty()
+        );
+        assert_eq!(
+            ctl.tick(t0 + Duration::from_secs(1901), &hubs).idle_hubs,
+            ["loco"]
+        );
+    }
+
+    #[test]
+    fn bruit_du_stick_ignore() {
+        let (mut ctl, hubs, _hub) = setup();
+        ctl.idle_off = Some(Duration::from_secs(600));
+        let t0 = Instant::now();
+        ctl.tick(t0, &hubs);
+        for s in 1..700 {
+            ctl.input(PAD, "LS_X", 0.03, t0 + Duration::from_secs(s));
+        }
+        assert_eq!(ctl.tick(t0 + Duration::from_secs(700), &hubs).idle_hubs, ["loco"]);
+    }
+
+    #[test]
+    fn train_en_marche_pas_inactif() {
+        // Le train roule sans qu'on touche la manette : on ne l'éteint pas.
+        let (mut ctl, hubs, _hub) = setup();
+        ctl.idle_off = Some(Duration::from_secs(600));
+        let t0 = Instant::now();
+        press(&mut ctl, "RB", t0);
+        for m in 1..=30 {
+            let t = ctl.tick(t0 + Duration::from_secs(60 * m), &hubs);
+            assert!(t.idle_hubs.is_empty(), "éteint après {m} min");
+        }
+    }
+
+    #[test]
+    fn extinction_desactivee() {
+        let (mut ctl, hubs, _hub) = setup();
+        let t0 = Instant::now();
+        ctl.tick(t0, &hubs);
+        assert!(
+            ctl.tick(t0 + Duration::from_secs(36_000), &hubs)
+                .idle_hubs
+                .is_empty()
+        );
     }
 
     #[test]

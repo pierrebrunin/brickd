@@ -127,6 +127,8 @@ impl Daemon {
         );
         // Réattribue aussi les alias des manettes déjà connectées.
         core.ctl.set_engine(Some(engine));
+        core.ctl.idle_off =
+            (settings.idle_off_min > 0).then(|| Duration::from_secs(u64::from(settings.idle_off_min) * 60));
     }
 
     /// Change de création active et l'enregistre.
@@ -403,7 +405,34 @@ impl Daemon {
         if !t.lost_hubs.is_empty() {
             self.rumble_all(Duration::from_millis(600));
         }
+        for n in &t.idle_hubs {
+            self.switch_off_idle(n);
+        }
         self.effects(t.effects);
+    }
+
+    /// Éteint un hub resté inactif (il économise ses piles ; on le rallume
+    /// avec son bouton et brickd s'y reconnecte).
+    fn switch_off_idle(self: &Arc<Self>, name: &str) {
+        let Some(h) = self.core.locked().links.hubs.get(name).cloned() else {
+            return;
+        };
+        let minutes = self.settings.locked().idle_off_min;
+        tracing::info!(
+            "{}",
+            trf!(
+                "hub « {name} » inactif depuis {minutes} min : extinction",
+                "hub “{name}” idle for {minutes} min: switching off"
+            )
+        );
+        tokio::spawn(async move {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            if h.command(Command::SwitchOff(tx)).await.is_ok()
+                && let Ok(Err(e)) = rx.await
+            {
+                tracing::debug!("{e:#}");
+            }
+        });
     }
 
     /// Boucle principale : entrées + cycle de sortie.
