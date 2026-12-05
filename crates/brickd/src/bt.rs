@@ -1,9 +1,9 @@
 //! Accès à BlueZ : adaptateur, découverte partagée, classification des appareils.
 
+use crate::hubs::registry::{self, Advert};
 use anyhow::{Context, Result};
 use bluer::{Adapter, AdapterEvent, Address, Device, DiscoveryFilter, DiscoveryTransport, Session};
 use brick_core::catalog::HubKind;
-use brick_core::lwp3;
 use futures::StreamExt;
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
@@ -167,41 +167,41 @@ pub struct Classified {
 
 /// Reconnaît un hub à partir de ses annonces.
 pub async fn classify_hub(dev: &Device) -> Option<Classified> {
-    let uuids = dev.uuids().await.ok().flatten().unwrap_or_default();
-    let mdata = dev.manufacturer_data().await.ok().flatten().unwrap_or_default();
-    let name = dev.name().await.ok().flatten().unwrap_or_default();
-
-    if uuids.contains(&LWP3_BOOTLOADER_SERVICE) {
+    let adv = Advert {
+        uuids: dev
+            .uuids()
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+            .into_iter()
+            .collect(),
+        mdata: dev
+            .manufacturer_data()
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+            .into_iter()
+            .collect(),
+        name: dev.name().await.ok().flatten().unwrap_or_default(),
+    };
+    if adv.uuids.contains(&LWP3_BOOTLOADER_SERVICE) {
         return Some(Classified {
             kind: None,
             bootloader: true,
         });
     }
-    // Un hub sous Pybricks peut garder les données fabricant LEGO.
-    if uuids.contains(&PYBRICKS_SERVICE) {
-        return Some(Classified {
-            kind: Some(HubKind::Pybricks),
-            bootloader: false,
-        });
-    }
-    if let Some(data) = mdata.get(&lwp3::MANUFACTURER_ID)
-        && let Some(adv) = lwp3::parse_manufacturer_data(data)
-        && let Some(kind) = HubKind::from_lwp3_system_type(adv.system_type)
-    {
+    if let Some(kind) = registry::identify(&adv) {
         return Some(Classified {
             kind: Some(kind),
             bootloader: false,
         });
     }
-    if uuids.contains(&LWP3_SERVICE) {
+    // Hub LEGO d'un modèle inconnu.
+    if adv.uuids.contains(&LWP3_SERVICE) {
         return Some(Classified {
             kind: None,
-            bootloader: false,
-        });
-    }
-    if let Some(kind) = crate::hubs::classify_other(&uuids, &mdata, &name) {
-        return Some(Classified {
-            kind: Some(kind),
             bootloader: false,
         });
     }

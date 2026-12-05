@@ -138,15 +138,9 @@ pub fn scan(seconds: u64) -> Result<Vec<ScannedHub>> {
 }
 
 fn default_hub_name(kind: HubKind, taken: &[String]) -> String {
-    let base = match kind {
-        HubKind::LegoCity => "city",
-        HubKind::LegoTechnic => "technic",
-        HubKind::LegoMove => "move",
-        HubKind::LegoDuploTrain => "duplo",
-        _ => "hub",
-    };
-    if !taken.iter().any(|t| t == base) {
-        return base.to_string();
+    let base = kind.default_name();
+    if !taken.contains(&base) {
+        return base;
     }
     (2..)
         .map(|i| format!("{base}{i}"))

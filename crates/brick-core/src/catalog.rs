@@ -395,6 +395,13 @@ impl HubKind {
         self == HubKind::LegoRemote
     }
 
+    /// Nom proposé pour un hub de ce modèle dans une création (`city`,
+    /// `technic`, `sbrick`…).
+    pub fn default_name(self) -> String {
+        let n = self.config_name();
+        n.strip_prefix("lego-").map(str::to_owned).unwrap_or(n)
+    }
+
     pub fn is_lwp3(self) -> bool {
         self.info().lwp3_system_type.is_some()
     }

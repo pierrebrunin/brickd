@@ -5,7 +5,6 @@
 use super::{ChannelParams, Output, Protocol};
 use brick_core::catalog::{ChannelKind, HubKind, PortInfo};
 use brick_core::ipc::HubStatus;
-use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -27,36 +26,47 @@ pub const WEDO2_IO_SERVICE: Uuid = Uuid::from_u128(0x00001523_1212_efde_1523_785
 pub const WEDO2_OUTPUT: Uuid = Uuid::from_u128(0x00001565_1212_efde_1523_785feabcd123);
 
 /// Reconnaissance d'après les annonces.
-pub fn classify(uuids: &HashSet<Uuid>, mdata: &HashMap<u16, Vec<u8>>, name: &str) -> Option<HubKind> {
-    if mdata.contains_key(&VENGIT_ID) || uuids.contains(&SBRICK_SERVICE) {
+use super::registry::Advert;
+
+pub fn identify_sbrick(a: &Advert) -> Option<HubKind> {
+    if a.mdata.contains_key(&VENGIT_ID) || a.uuids.contains(&SBRICK_SERVICE) {
         // Le SBrick Plus annonce le même fabricant ; on se fie au nom.
-        return Some(if name.to_lowercase().contains("plus") {
+        return Some(if a.name.to_lowercase().contains("plus") {
             HubKind::SbrickPlus
         } else {
             HubKind::Sbrick
         });
     }
-    if uuids.contains(&BUWIZZ3_SERVICE) {
+    None
+}
+
+pub fn identify_buwizz(a: &Advert) -> Option<HubKind> {
+    if a.uuids.contains(&BUWIZZ3_SERVICE) {
         return Some(HubKind::Buwizz3);
     }
-    if uuids.contains(&BUWIZZ2_SERVICE) {
+    if a.uuids.contains(&BUWIZZ2_SERVICE) {
         return Some(HubKind::Buwizz2);
     }
-    let n = name.to_lowercase();
-    if n.starts_with("buwizz") {
-        return Some(if n.contains('3') {
+    let n = a.name.to_lowercase();
+    n.starts_with("buwizz").then(|| {
+        if n.contains('3') {
             HubKind::Buwizz3
         } else {
             HubKind::Buwizz2
-        });
-    }
-    if uuids.contains(&NUS_SERVICE) && n.starts_with("tenka") {
-        return Some(HubKind::CircuitCubes);
-    }
-    if uuids.contains(&WEDO2_SERVICE) || uuids.contains(&WEDO2_IO_SERVICE) || n == "lpf2 smart hub" {
-        return Some(HubKind::LegoWedo2);
-    }
-    None
+        }
+    })
+}
+
+pub fn identify_circuit_cubes(a: &Advert) -> Option<HubKind> {
+    (a.uuids.contains(&NUS_SERVICE) && a.name.to_lowercase().starts_with("tenka"))
+        .then_some(HubKind::CircuitCubes)
+}
+
+pub fn identify_wedo2(a: &Advert) -> Option<HubKind> {
+    (a.uuids.contains(&WEDO2_SERVICE)
+        || a.uuids.contains(&WEDO2_IO_SERVICE)
+        || a.name.eq_ignore_ascii_case("lpf2 smart hub"))
+    .then_some(HubKind::LegoWedo2)
 }
 
 fn signed_byte(v: f32, max: f32) -> u8 {
@@ -320,17 +330,5 @@ mod tests {
         };
         CircuitCubes.notification(b"3.75", &mut st);
         assert_eq!(st.battery, Some(50));
-    }
-
-    #[test]
-    fn reconnaissance() {
-        let mut m = HashMap::new();
-        m.insert(VENGIT_ID, vec![0]);
-        assert_eq!(classify(&HashSet::new(), &m, "SBrick"), Some(HubKind::Sbrick));
-        assert_eq!(
-            classify(&HashSet::new(), &HashMap::new(), "BuWizz3"),
-            Some(HubKind::Buwizz3)
-        );
-        assert_eq!(classify(&HashSet::new(), &HashMap::new(), "Xbox"), None);
     }
 }

@@ -7,6 +7,7 @@
 
 pub mod lwp3;
 pub mod pybricks;
+pub mod registry;
 pub mod thirdparty;
 pub mod transport;
 
@@ -17,7 +18,7 @@ use bluer::Address;
 use bluer::gatt::WriteOp;
 use brick_core::catalog::{ChannelKind, HubKind, PortInfo};
 use brick_core::ipc::{HubStatus, LinkState, PortDevice};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -93,26 +94,6 @@ pub trait Protocol: Send + Sync {
     }
 }
 
-/// Fabrique le protocole d'un modèle.
-pub fn protocol_for(spec: &HubSpec) -> Option<Box<dyn Protocol>> {
-    if spec.kind.is_lwp3() {
-        return Some(Box::new(lwp3::Lwp3::new(spec)));
-    }
-    Some(match spec.kind {
-        HubKind::Sbrick | HubKind::SbrickPlus => Box::new(thirdparty::Sbrick::new()),
-        HubKind::Buwizz2 | HubKind::Buwizz3 => Box::new(thirdparty::Buwizz::new(spec.kind)),
-        HubKind::CircuitCubes => Box::new(thirdparty::CircuitCubes),
-        HubKind::LegoWedo2 => Box::new(thirdparty::Wedo2),
-        HubKind::Pybricks => Box::new(pybricks::Pybricks::new()),
-        _ => return None,
-    })
-}
-
-/// Reconnaissance des hubs non LWP3 à partir de leurs annonces.
-pub fn classify_other(uuids: &HashSet<Uuid>, mdata: &HashMap<u16, Vec<u8>>, name: &str) -> Option<HubKind> {
-    thirdparty::classify(uuids, mdata, name)
-}
-
 /// Commandes ponctuelles envoyées à la tâche d'un hub.
 pub enum Command {
     Identify,
@@ -179,7 +160,7 @@ impl HubHandle {
 
     /// Avec une liaison donnée (tests : hub simulé).
     pub fn spawn_with(transport: Box<dyn Transport>, spec: HubSpec) -> Result<HubHandle> {
-        let proto = protocol_for(&spec).ok_or_else(|| {
+        let driver = registry::driver_for(spec.kind).ok_or_else(|| {
             anyhow!(
                 "{}",
                 trf!(
@@ -189,6 +170,8 @@ impl HubHandle {
                 )
             )
         })?;
+        tracing::debug!(hub = %spec.name, "{}", trf!("pilote {}", "driver {}", driver.name));
+        let proto = (driver.create)(&spec);
         let status = Arc::new(Mutex::new(HubStatus {
             name: spec.name.clone(),
             kind: spec.kind,
