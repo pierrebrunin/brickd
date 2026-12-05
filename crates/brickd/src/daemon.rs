@@ -293,6 +293,17 @@ impl Daemon {
         Ok(())
     }
 
+    pub fn run_sequence(self: &Arc<Self>, name: &str) -> Result<()> {
+        let fx = {
+            let mut core = self.core.lock().unwrap();
+            let e = core.engine.as_mut().ok_or_else(|| anyhow!("aucune création active"))?;
+            e.start_sequence(name, Instant::now())
+                .ok_or_else(|| anyhow!("séquence « {name} » introuvable ou vide"))?
+        };
+        self.effects(vec![fx]);
+        Ok(())
+    }
+
     pub fn stop_all(&self) {
         let mut core = self.core.lock().unwrap();
         if let Some(e) = core.engine.as_mut() {

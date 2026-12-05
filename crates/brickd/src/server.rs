@@ -164,6 +164,18 @@ async fn dispatch(d: Arc<Daemon>, req: Request, out: Out) -> Result<Value> {
             d.set_profile(&n.name)?;
             ok()
         }
+        method::SEQUENCE_RUN => {
+            let n: ipc::Named = params(p)?;
+            d.run_sequence(&n.name)?;
+            ok()
+        }
+        method::SEQUENCE_STOP => {
+            let mut core = d.core.lock().unwrap();
+            if let Some(e) = core.engine.as_mut() {
+                e.stop_sequences(None);
+            }
+            ok()
+        }
         method::STOP_ALL => {
             d.stop_all();
             ok()
@@ -375,15 +387,14 @@ async fn hub_scan(d: &Arc<Daemon>, p: ipc::ScanParams, out: Out) -> Result<Value
 
     // Hubs déjà connectés (ils n'émettent plus d'annonces).
     for addr in d.bt.adapter.device_addresses().await.unwrap_or_default() {
-        if let Ok(dev) = d.bt.device(addr) {
-            if (dev.is_connected().await.unwrap_or(false) || dev.rssi().await.ok().flatten().is_some())
+        if let Ok(dev) = d.bt.device(addr)
+            && (dev.is_connected().await.unwrap_or(false) || dev.rssi().await.ok().flatten().is_some())
                 && let Some(h) = report(addr).await {
                     last.insert(addr, (Instant::now(), h.rssi));
                     if !out.event(&h).await {
                         return ok();
                     }
                 }
-        }
     }
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);

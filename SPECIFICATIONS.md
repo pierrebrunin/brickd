@@ -160,18 +160,18 @@ d'origine du City Hub, et brickd la traite comme une manette (mapping,
 profils, failsafe).
 
 ### Normalisation des manettes
-- brickd embarque la base communautaire **SDL GameControllerDB**
-  (`gamecontrollerdb.txt`, plusieurs centaines de manettes). Elle traduit les
-  codes evdev bruts en noms stables (`A`, `LT`, `LS_X`…) quel que soit le
-  modèle ou le pilote. Une manette PlayStation obtient ainsi les mêmes
-  noms : `A` = croix, `B` = rond, etc.
-- La base est surchargeable par l'utilisateur :
-  `/etc/brickd/gamecontrollerdb.d/*.txt`.
-- Manette absente de la base : brickd utilise les noms bruts
-  (`raw:BTN_TRIGGER_HAPPY3`, `raw:ABS_RZ`). Le mode apprentissage marche
-  dans tous les cas, puisqu'on appuie sur la touche sans la nommer.
-- `brickctl controller calibrate` enregistre les plages d'axes et les zones
-  mortes des manettes mal calibrées.
+- brickd traduit les codes evdev en noms stables (`A`, `LT`, `LS_X`…) grâce
+  à des tables intégrées par famille de pilotes : Xbox (`xpad`, `xpadneo`,
+  `hid-microsoft`/`hid-generic` en BLE), PlayStation (`hid-playstation`,
+  `hid-sony`), Nintendo (`hid-nintendo`), manettes HID génériques. Les noms
+  suivent la position des boutons : sur une manette PlayStation, `A` = croix,
+  `B` = rond, etc.
+- Envisagé : import de la base communautaire **SDL GameControllerDB**
+  (`/etc/brickd/gamecontrollerdb.d/*.txt`) pour les manettes que ces tables
+  ne couvrent pas.
+- Manette inconnue : brickd utilise les noms bruts
+  (`raw:key:0x2c0`, `raw:abs:0x5`). Le mode apprentissage marche dans tous
+  les cas, puisqu'on appuie sur la touche sans la nommer.
 
 ---
 
@@ -393,7 +393,7 @@ possible, mais c'est ambigu dès qu'il y a deux manettes Xbox.
 Les codes evdev varient selon le pilote (`xpad`, `hid-microsoft`, `xpadneo` :
 X et Y sont parfois inversés). brickd expose des noms stables
 (`A B X Y LB RB LT RT LS_X LS_Y RS_X RS_Y DPad_* Start Back Guide LS RS Share`)
-grâce à la base SDL GameControllerDB (§2 bis). Noms propres à la
+grâce aux tables de correspondance décrites au §2 bis. Noms propres à la
 télécommande 88010 : `L_Plus L_Stop L_Minus R_Plus R_Stop R_Minus Green`.
 Le mode apprentissage (§5.4) contourne de toute façon le problème : on
 appuie sur la touche plutôt que de la nommer.
@@ -659,7 +659,7 @@ Home Assistant sans toucher au démon.
 | Lot | Contenu |
 |---|---|
 | **1 — MVP** | Démon + systemd, LWP3 validé sur le **City Hub 88009** (moteur de train 88011, lumières 88005, moteurs simples), reprise de la **manette Xbox déjà appairée** (`44:16:22:FE:D8:D4`), associations bouton/axe, **mode train par crans**, failsafe, `hub add`, `controller add`, `map` avec apprentissage, `status`, `monitor`, `doctor`. **Les interfaces `HubFactory` / `HubDriver` / `InputSource` sont posées dès ce lot**, ainsi que les pilotes simulés de test, pour que les lots suivants n'ajoutent que des pilotes |
-| **2** | Famille LEGO : Technic Hub 88012, Move Hub 88006, train Duplo, télécommande 88010. Toutes les manettes evdev avec la base SDL GameControllerDB (Xbox USB, PlayStation, Nintendo, 8BitDo…). Servos et pas à pas, profils multiples et bascule, modèles |
+| **2** | Famille LEGO : Technic Hub 88012, Move Hub 88006, train Duplo, télécommande 88010. Toutes les manettes evdev (Xbox USB, PlayStation, Nintendo, 8BitDo…). Servos et pas à pas, profils multiples et bascule, modèles |
 | **3** | SBrick / SBrick Plus, BuWizz 2 / 3, Circuit Cubes, séquences, multi-manettes, clavier et joysticks |
 | **4** | Mise à jour du firmware des hubs LEGO (§5.6), hubs par *advertising* (Mould King, CaDA), PFx Brick, Spike, WeDo 2.0, Pybricks, gyroscopes des manettes, import BrickController 2 |
 

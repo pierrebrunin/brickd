@@ -1,0 +1,3 @@
+# Utilisateur système du démon brickd (membre de `input` pour lire les manettes).
+u brickd - "brickd (pilotage de hubs Bluetooth)" /var/lib/brickd
+m brickd input

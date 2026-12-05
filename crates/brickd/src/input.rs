@@ -31,9 +31,12 @@ enum DevCmd {
     Rumble(Duration),
 }
 
+/// Chemin → (description, canal de commandes de la tâche de lecture).
+type Registry = Arc<Mutex<HashMap<String, (GamepadDev, mpsc::Sender<DevCmd>)>>>;
+
 #[derive(Clone)]
 pub struct Inputs {
-    devices: Arc<Mutex<HashMap<String, (GamepadDev, mpsc::Sender<DevCmd>)>>>,
+    devices: Registry,
 }
 
 const BUS_USB: u16 = 0x03;

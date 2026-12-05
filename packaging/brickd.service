@@ -1,0 +1,32 @@
+[Unit]
+Description=brickd - pilotage de hubs Bluetooth par manette
+After=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/brickd
+ExecReload=/bin/kill -HUP $MAINPID
+User=brickd
+Group=brickd
+SupplementaryGroups=input
+RuntimeDirectory=brickd
+RuntimeDirectoryMode=0750
+StateDirectory=brickd
+ConfigurationDirectory=brickd
+ReadWritePaths=/etc/brickd
+UMask=0022
+WatchdogSec=10
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_BLUETOOTH AF_NETLINK
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

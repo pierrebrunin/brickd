@@ -78,6 +78,10 @@ pub mod method {
     pub const OUTPUT_WATCH: &str = "output.watch";
     /// Arrêt de tous les moteurs.
     pub const STOP_ALL: &str = "stop_all";
+    /// [`super::Named`] : lance une séquence de la création active.
+    pub const SEQUENCE_RUN: &str = "sequence.run";
+    /// Arrête toutes les séquences.
+    pub const SEQUENCE_STOP: &str = "sequence.stop";
     /// Flux de chaînes : annonces BLE brutes (aide au support de nouveaux hubs).
     pub const DEBUG_ADVERTS: &str = "debug.adverts";
 }
