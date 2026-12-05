@@ -33,14 +33,22 @@ pub fn connect() -> Result<Client> {
         };
         anyhow!("connexion à {} impossible : {e}\n→ {hint}", path.display())
     })?;
-    Ok(Client { reader: BufReader::new(s.try_clone()?), writer: s, next: 1 })
+    Ok(Client {
+        reader: BufReader::new(s.try_clone()?),
+        writer: s,
+        next: 1,
+    })
 }
 
 impl Client {
     fn send(&mut self, method: &str, params: Value) -> Result<u64> {
         let id = self.next;
         self.next += 1;
-        let mut line = serde_json::to_vec(&Request { id, method: method.into(), params })?;
+        let mut line = serde_json::to_vec(&Request {
+            id,
+            method: method.into(),
+            params,
+        })?;
         line.push(b'\n');
         self.writer.write_all(&line).context("envoi au démon")?;
         Ok(id)

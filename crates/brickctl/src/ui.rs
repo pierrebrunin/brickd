@@ -109,7 +109,9 @@ pub fn name(msg: &str, default: &str, taken: &[String]) -> Result<String> {
     let mut t = Text::new(msg).with_validator(move |s: &str| {
         let s = s.trim();
         if !brick_core::config::valid_name(s) {
-            Ok(Validation::Invalid("lettres, chiffres, - et _ uniquement (40 au plus)".into()))
+            Ok(Validation::Invalid(
+                "lettres, chiffres, - et _ uniquement (40 au plus)".into(),
+            ))
         } else if taken.iter().any(|t| t == s) {
             Ok(Validation::Invalid("ce nom est déjà utilisé".into()))
         } else {

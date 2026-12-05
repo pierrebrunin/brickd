@@ -21,6 +21,8 @@ pub struct Daemon {
     pub core: Mutex<Core>,
     pub input_events: broadcast::Sender<ipc::InputEvent>,
     pub outputs: watch::Sender<OutputsSnapshot>,
+    /// Pour les télécommandes BLE, qui produisent des événements d'entrée.
+    pub input_tx: mpsc::Sender<InputMsg>,
 }
 
 #[derive(Default)]
@@ -30,6 +32,8 @@ pub struct Core {
     pub issues: Vec<Issue>,
     pub engine: Option<Engine>,
     pub hubs: BTreeMap<String, Arc<HubHandle>>,
+    /// Télécommandes LEGO (alias → connexion).
+    pub remotes: BTreeMap<String, Arc<HubHandle>>,
     /// Connexions ouvertes par les assistants (hubs hors création).
     pub probes: HashMap<Address, (Arc<HubHandle>, Instant)>,
     /// Nombre de clients en mode exclusif (pilotage suspendu).
@@ -43,14 +47,16 @@ pub struct Core {
 impl Core {
     fn alias_for(&mut self, dev: &GamepadDev) -> String {
         if let Some(c) = self.engine.as_ref().map(|e| e.creation())
-            && let Some(a) = config_alias(c, dev) {
-                return a;
-            }
+            && let Some(a) = config_alias(c, dev)
+        {
+            return a;
+        }
         // Même manette physique déjà vue sous un autre nœud evdev.
         if let Some(mac) = &dev.mac
-            && let Some((_, a)) = self.devices.values().find(|(d, _)| d.mac.as_ref() == Some(mac)) {
-                return a.clone();
-            }
+            && let Some((_, a)) = self.devices.values().find(|(d, _)| d.mac.as_ref() == Some(mac))
+        {
+            return a.clone();
+        }
         self.extra += 1;
         format!("_{}", self.extra)
     }
@@ -62,15 +68,16 @@ impl Core {
 
 /// Alias d'une manette selon la création (`mac` prioritaire, sinon `name`).
 pub fn config_alias(c: &Creation, dev: &GamepadDev) -> Option<String> {
-    let gamepads = c.controllers.iter().filter(|(_, cc)| cc.kind == ControllerType::Gamepad);
-    for (alias, cc) in gamepads.clone() {
+    for (alias, cc) in &c.controllers {
         if let (Some(m), Some(dm)) = (&cc.mac, &dev.mac)
-            && m.eq_ignore_ascii_case(dm) {
-                return Some(alias.clone());
-            }
+            && m.eq_ignore_ascii_case(dm)
+        {
+            return Some(alias.clone());
+        }
     }
-    gamepads
-        .filter(|(_, cc)| cc.mac.is_none())
+    c.controllers
+        .iter()
+        .filter(|(_, cc)| cc.kind == ControllerType::Gamepad && cc.mac.is_none())
         .find(|(_, cc)| cc.name.as_deref() == Some(dev.name.as_str()))
         .map(|(a, _)| a.clone())
 }
@@ -89,7 +96,10 @@ pub fn hub_spec(name: &str, h: &config::HubConfig) -> Result<HubSpec> {
                 p.to_uppercase(),
                 (
                     c.kind,
-                    ChannelParams { max_angle: c.max_angle.unwrap_or(90), center: c.center.unwrap_or(0) },
+                    ChannelParams {
+                        max_angle: c.max_angle.unwrap_or(90),
+                        center: c.center.unwrap_or(0),
+                    },
                 ),
             )
         })
@@ -100,6 +110,7 @@ pub fn hub_spec(name: &str, h: &config::HubConfig) -> Result<HubSpec> {
         address,
         led: h.led.as_deref().and_then(led_color_index),
         channels,
+        inputs: None,
     })
 }
 
@@ -109,13 +120,16 @@ fn same_spec(a: &HubSpec, b: &HubSpec) -> bool {
         && a.address == b.address
         && a.led == b.led
         && a.channels.len() == b.channels.len()
-        && a.channels.iter().zip(&b.channels).all(|((pa, (ka, ca)), (pb, (kb, cb)))| {
-            pa == pb && ka == kb && ca.max_angle == cb.max_angle && ca.center == cb.center
-        })
+        && a.channels
+            .iter()
+            .zip(&b.channels)
+            .all(|((pa, (ka, ca)), (pb, (kb, cb)))| {
+                pa == pb && ka == kb && ca.max_angle == cb.max_angle && ca.center == cb.center
+            })
 }
 
 impl Daemon {
-    pub fn new(bt: Bt, inputs: Inputs, settings: Settings) -> Daemon {
+    pub fn new(bt: Bt, inputs: Inputs, settings: Settings, input_tx: mpsc::Sender<InputMsg>) -> Daemon {
         let (input_events, _) = broadcast::channel(512);
         let (outputs, _) = watch::channel(OutputsSnapshot {
             profile: None,
@@ -130,6 +144,7 @@ impl Daemon {
             core: Mutex::new(Core::default()),
             input_events,
             outputs,
+            input_tx,
         }
     }
 
@@ -148,6 +163,7 @@ impl Daemon {
         let Some(name) = name else {
             core.engine = None;
             core.hubs.clear();
+            core.remotes.clear();
             tracing::info!("aucune création active");
             return;
         };
@@ -158,11 +174,16 @@ impl Daemon {
                 core.creation_error = Some(e.to_string());
                 core.engine = None;
                 core.hubs.clear();
+                core.remotes.clear();
                 return;
             }
         };
         let issues = creation.validate();
-        let errors: Vec<&str> = issues.iter().filter(|i| i.error).map(|i| i.message.as_str()).collect();
+        let errors: Vec<&str> = issues
+            .iter()
+            .filter(|i| i.error)
+            .map(|i| i.message.as_str())
+            .collect();
         if !errors.is_empty() {
             for e in &errors {
                 tracing::error!("création « {name} » : {e}");
@@ -171,6 +192,7 @@ impl Daemon {
             core.issues = issues;
             core.engine = None;
             core.hubs.clear();
+            core.remotes.clear();
             return;
         }
         core.issues = issues;
@@ -181,15 +203,19 @@ impl Daemon {
             let spec = match hub_spec(hname, h) {
                 Ok(s) => s,
                 Err(e) => {
-                    core.issues.push(Issue { error: true, message: format!("{e:#}") });
+                    core.issues.push(Issue {
+                        error: true,
+                        message: format!("{e:#}"),
+                    });
                     continue;
                 }
             };
             if let Some(old) = core.hubs.get(hname)
-                && same_spec(&old.spec, &spec) {
-                    hubs.insert(hname.clone(), old.clone());
-                    continue;
-                }
+                && same_spec(&old.spec, &spec)
+            {
+                hubs.insert(hname.clone(), old.clone());
+                continue;
+            }
             // Un assistant a peut-être déjà une connexion vers ce hub.
             core.probes.remove(&spec.address);
             match HubHandle::spawn(self.bt.clone(), spec) {
@@ -203,6 +229,42 @@ impl Daemon {
             }
         }
         core.hubs = hubs;
+
+        // Télécommandes LEGO 88010.
+        let mut remotes = BTreeMap::new();
+        for (alias, cc) in &creation.controllers {
+            if cc.kind != ControllerType::LegoRemote {
+                continue;
+            }
+            let Some(addr) = cc.mac.as_deref().and_then(|m| bt::parse_addr(m).ok()) else {
+                continue;
+            };
+            if let Some(old) = core.remotes.get(alias)
+                && old.spec.address == addr
+            {
+                remotes.insert(alias.clone(), old.clone());
+                continue;
+            }
+            core.probes.remove(&addr);
+            let spec = HubSpec {
+                name: alias.clone(),
+                kind: HubKind::LegoRemote,
+                address: addr,
+                led: None,
+                channels: Default::default(),
+                inputs: Some(self.input_tx.clone()),
+            };
+            match HubHandle::spawn(self.bt.clone(), spec) {
+                Ok(h) => {
+                    remotes.insert(alias.clone(), Arc::new(h));
+                }
+                Err(e) => core.issues.push(Issue {
+                    error: true,
+                    message: format!("télécommande « {alias} » : {e:#}"),
+                }),
+            }
+        }
+        core.remotes = remotes;
 
         let profile = state.active_profiles.get(&name).map(String::as_str);
         let engine = Engine::new(creation, settings.emergency_stop.as_ref(), profile);
@@ -225,9 +287,10 @@ impl Daemon {
     /// Change de création active et l'enregistre.
     pub fn use_creation(&self, name: Option<String>) -> Result<()> {
         if let Some(n) = &name
-            && !config::paths::creation_file(n).exists() {
-                return Err(anyhow!("création « {n} » introuvable"));
-            }
+            && !config::paths::creation_file(n).exists()
+        {
+            return Err(anyhow!("création « {n} » introuvable"));
+        }
         let mut st = config::load_state();
         st.active_creation = name.clone();
         config::save_state(&st)?;
@@ -265,7 +328,10 @@ impl Daemon {
             version: brick_core::VERSION.to_string(),
             creation: core.creation.clone(),
             creation_error: core.creation_error.clone(),
-            profile: core.engine.as_ref().and_then(|e| e.active_profile().map(str::to_owned)),
+            profile: core
+                .engine
+                .as_ref()
+                .and_then(|e| e.active_profile().map(str::to_owned)),
             profiles: core
                 .engine
                 .as_ref()
@@ -276,14 +342,21 @@ impl Daemon {
             controllers,
             other_gamepads: other,
             issues: core.issues.clone(),
-            sequences: core.engine.as_ref().map(|e| e.running_sequences()).unwrap_or_default(),
+            sequences: core
+                .engine
+                .as_ref()
+                .map(|e| e.running_sequences())
+                .unwrap_or_default(),
         }
     }
 
     pub fn set_profile(self: &Arc<Self>, name: &str) -> Result<()> {
         let fx = {
             let mut core = self.core.lock().unwrap();
-            let e = core.engine.as_mut().ok_or_else(|| anyhow!("aucune création active"))?;
+            let e = core
+                .engine
+                .as_mut()
+                .ok_or_else(|| anyhow!("aucune création active"))?;
             if !e.creation().profiles.contains_key(name) {
                 return Err(anyhow!("profil « {name} » inconnu"));
             }
@@ -296,7 +369,10 @@ impl Daemon {
     pub fn run_sequence(self: &Arc<Self>, name: &str) -> Result<()> {
         let fx = {
             let mut core = self.core.lock().unwrap();
-            let e = core.engine.as_mut().ok_or_else(|| anyhow!("aucune création active"))?;
+            let e = core
+                .engine
+                .as_mut()
+                .ok_or_else(|| anyhow!("aucune création active"))?;
             e.start_sequence(name, Instant::now())
                 .ok_or_else(|| anyhow!("séquence « {name} » introuvable ou vide"))?
         };
@@ -318,6 +394,9 @@ impl Daemon {
         if let Some(h) = core.hubs.values().find(|h| h.spec.address == address) {
             return Ok(h.clone());
         }
+        if let Some(h) = core.remotes.values().find(|h| h.spec.address == address) {
+            return Ok(h.clone());
+        }
         if let Some((h, used)) = core.probes.get_mut(&address) {
             *used = Instant::now();
             return Ok(h.clone());
@@ -328,6 +407,7 @@ impl Daemon {
             address,
             led: None,
             channels: Default::default(),
+            inputs: None,
         };
         let h = Arc::new(HubHandle::spawn(self.bt.clone(), spec)?);
         core.probes.insert(address, (h.clone(), Instant::now()));
@@ -363,7 +443,12 @@ impl Daemon {
                     let hub = self.core.lock().unwrap().hubs.get(&channel.hub).cloned();
                     if let Some(h) = hub {
                         tokio::spawn(async move {
-                            let _ = h.command(Command::Step { port: channel.port, degrees }).await;
+                            let _ = h
+                                .command(Command::Step {
+                                    port: channel.port,
+                                    degrees,
+                                })
+                                .await;
                         });
                     }
                 }
@@ -405,7 +490,9 @@ impl Daemon {
             InputMsg::Event { path, control, value } => {
                 let fx = {
                     let mut core = self.core.lock().unwrap();
-                    let Some((dev, alias)) = core.devices.get(&path) else { return };
+                    let Some((dev, alias)) = core.devices.get(&path) else {
+                        return;
+                    };
                     let (alias, device) = (alias.clone(), dev.mac.clone().unwrap_or(path));
                     let _ = self.input_events.send(ipc::InputEvent {
                         controller: alias.clone(),
@@ -454,24 +541,34 @@ impl Daemon {
             }
             let mut per_hub: BTreeMap<String, BTreeMap<String, f32>> = BTreeMap::new();
             for (c, v) in &values {
-                per_hub.entry(c.hub.clone()).or_default().insert(c.port.clone(), *v);
+                per_hub
+                    .entry(c.hub.clone())
+                    .or_default()
+                    .insert(c.port.clone(), *v);
             }
             for (name, h) in &core.hubs {
                 h.set_targets(per_hub.remove(name).unwrap_or_default());
             }
             // Détection des hubs perdus (pour prévenir par vibration).
             let mut lost = false;
-            let states: Vec<(String, bool)> =
-                core.hubs.iter().map(|(n, h)| (n.clone(), h.is_connected())).collect();
+            let states: Vec<(String, bool)> = core
+                .hubs
+                .iter()
+                .map(|(n, h)| (n.clone(), h.is_connected()))
+                .collect();
             for (n, c) in states {
                 let was = core.hub_was_connected.insert(n, c).unwrap_or(false);
                 lost |= was && !c;
             }
-            core.probes.retain(|_, (_, used)| used.elapsed() < Duration::from_secs(120));
+            core.probes
+                .retain(|_, (_, used)| used.elapsed() < Duration::from_secs(120));
 
             if self.outputs.receiver_count() > 0 {
                 self.outputs.send_replace(OutputsSnapshot {
-                    profile: core.engine.as_ref().and_then(|e| e.active_profile().map(str::to_owned)),
+                    profile: core
+                        .engine
+                        .as_ref()
+                        .and_then(|e| e.active_profile().map(str::to_owned)),
                     paused,
                     values: values.into_iter().map(|(c, v)| (c.to_string(), v)).collect(),
                     inputs: vec![],
@@ -517,7 +614,11 @@ impl Daemon {
             if let Some(e) = core.engine.as_mut() {
                 e.stop_all();
             }
-            core.hubs.values().cloned().chain(core.probes.values().map(|(h, _)| h.clone())).collect()
+            core.hubs
+                .values()
+                .cloned()
+                .chain(core.probes.values().map(|(h, _)| h.clone()))
+                .collect()
         };
         futures::future::join_all(hubs.iter().map(|h| h.stop_all())).await;
     }

@@ -23,8 +23,22 @@ pub enum ControlKind {
 }
 
 pub const BUTTONS: &[&str] = &[
-    "A", "B", "X", "Y", "LB", "RB", "LS", "RS", "Start", "Back", "Guide", "Share", "DPad_Up",
-    "DPad_Down", "DPad_Left", "DPad_Right",
+    "A",
+    "B",
+    "X",
+    "Y",
+    "LB",
+    "RB",
+    "LS",
+    "RS",
+    "Start",
+    "Back",
+    "Guide",
+    "Share",
+    "DPad_Up",
+    "DPad_Down",
+    "DPad_Left",
+    "DPad_Right",
 ];
 pub const STICKS: &[&str] = &["LS_X", "LS_Y", "RS_X", "RS_Y"];
 pub const TRIGGERS: &[&str] = &["LT", "RT"];
@@ -152,7 +166,10 @@ impl DeviceDesc {
     /// Le périphérique ressemble-t-il à une manette de jeu ?
     pub fn is_gamepad(&self) -> bool {
         let gamepad_buttons = self.has_key(code::BTN_SOUTH);
-        let joystick = self.keys.iter().any(|k| (code::BTN_JOYSTICK..code::BTN_JOYSTICK + 16).contains(k))
+        let joystick = self
+            .keys
+            .iter()
+            .any(|k| (code::BTN_JOYSTICK..code::BTN_JOYSTICK + 16).contains(k))
             && self.has_abs(code::ABS_X);
         gamepad_buttons || joystick
     }
@@ -161,8 +178,13 @@ impl DeviceDesc {
 /// Ce que produit un axe evdev.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AxisRole {
-    Stick { name: String, invert: bool },
-    Trigger { name: String },
+    Stick {
+        name: String,
+        invert: bool,
+    },
+    Trigger {
+        name: String,
+    },
     /// Croix directionnelle en axe (-1 = gauche/haut, 1 = droite/bas).
     HatX,
     HatY,
@@ -238,14 +260,17 @@ impl Layout {
                 axes.insert(a, (role, r));
             }
         };
-        let stick = |n: &str, invert: bool| AxisRole::Stick { name: n.into(), invert };
+        let stick = |n: &str, invert: bool| AxisRole::Stick {
+            name: n.into(),
+            invert,
+        };
         let trigger = |n: &str| AxisRole::Trigger { name: n.into() };
 
         put(ABS_X, stick("LS_X", false));
         put(ABS_Y, stick("LS_Y", true));
         put(ABS_HAT0X, AxisRole::HatX);
         put(ABS_HAT0Y, AxisRole::HatY);
-        
+
         let analog_triggers = if d.has_abs(ABS_RX) {
             // xpad, xpadneo, hid-playstation, hid-nintendo
             put(ABS_RX, stick("RS_X", false));
@@ -280,7 +305,13 @@ impl Layout {
         }
         for (a, r) in &d.abs {
             axes.entry(*a).or_insert_with(|| {
-                (AxisRole::Stick { name: format!("raw:abs:{a:#x}"), invert: false }, *r)
+                (
+                    AxisRole::Stick {
+                        name: format!("raw:abs:{a:#x}"),
+                        invert: false,
+                    },
+                    *r,
+                )
             });
         }
         Layout { keys, axes }
@@ -306,7 +337,10 @@ impl Layout {
                 if *invert {
                     v = -v;
                 }
-                vec![Normalized { control: name.clone(), value: v }]
+                vec![Normalized {
+                    control: name.clone(),
+                    value: v,
+                }]
             }
             AxisRole::Trigger { name } => vec![Normalized {
                 control: name.clone(),
@@ -320,8 +354,14 @@ impl Layout {
                 };
                 let v = normalize_centered(value, r);
                 vec![
-                    Normalized { control: neg.into(), value: (v < -0.5) as u8 as f32 },
-                    Normalized { control: pos.into(), value: (v > 0.5) as u8 as f32 },
+                    Normalized {
+                        control: neg.into(),
+                        value: (v < -0.5) as u8 as f32,
+                    },
+                    Normalized {
+                        control: pos.into(),
+                        value: (v > 0.5) as u8 as f32,
+                    },
                 ]
             }
         }
@@ -374,8 +414,8 @@ mod tests {
             vendor: 0x045e,
             product: 0x0b13,
             keys: vec![
-                BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_SELECT, BTN_START,
-                BTN_MODE, BTN_THUMBL, BTN_THUMBR, KEY_RECORD,
+                BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_SELECT, BTN_START, BTN_MODE,
+                BTN_THUMBL, BTN_THUMBR, KEY_RECORD,
             ],
             abs: vec![
                 (ABS_X, r(0, 65535)),
@@ -394,7 +434,9 @@ mod tests {
         DeviceDesc {
             vendor: 0x054c,
             product: 0x0ce6,
-            keys: vec![BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2],
+            keys: vec![
+                BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2,
+            ],
             abs: vec![
                 (ABS_X, r(0, 255)),
                 (ABS_Y, r(0, 255)),
@@ -437,10 +479,22 @@ mod tests {
     fn croix() {
         let l = Layout::for_device(&xbox_ble());
         let ev = l.abs(ABS_HAT0X, 1);
-        assert_eq!(ev[1], Normalized { control: "DPad_Right".into(), value: 1.0 });
+        assert_eq!(
+            ev[1],
+            Normalized {
+                control: "DPad_Right".into(),
+                value: 1.0
+            }
+        );
         assert_eq!(ev[0].value, 0.0);
         let ev = l.abs(ABS_HAT0Y, -1);
-        assert_eq!(ev[0], Normalized { control: "DPad_Up".into(), value: 1.0 });
+        assert_eq!(
+            ev[0],
+            Normalized {
+                control: "DPad_Up".into(),
+                value: 1.0
+            }
+        );
     }
 
     #[test]

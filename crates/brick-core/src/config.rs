@@ -444,10 +444,7 @@ impl fmt::Display for InputRef {
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("{path} : {source}")]
-    Io {
-        path: PathBuf,
-        source: std::io::Error,
-    },
+    Io { path: PathBuf, source: std::io::Error },
     #[error("{path} : {message}")]
     Parse { path: PathBuf, message: String },
 }
@@ -519,9 +516,7 @@ pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 40
         && name != ANY_CONTROLLER
-        && name
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+        && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')
 }
 
 // ---------------------------------------------------------------- validation
@@ -597,7 +592,12 @@ impl Creation {
     /// Vérifie la cohérence de la création.
     pub fn validate(&self) -> Vec<Issue> {
         let mut issues = vec![];
-        let mut err = |m: String| issues.push(Issue { error: true, message: m });
+        let mut err = |m: String| {
+            issues.push(Issue {
+                error: true,
+                message: m,
+            })
+        };
         if !valid_name(&self.name) {
             err(format!("nom de création invalide : « {} »", self.name));
         }
@@ -607,6 +607,12 @@ impl Creation {
                 err(format!("nom de hub invalide : « {name} »"));
             }
             let info = hub.kind.info();
+            if hub.kind.is_controller() {
+                err(format!(
+                    "« {name} » : la {} se déclare dans [controllers] (type = \"lego-remote\")",
+                    info.label
+                ));
+            }
             match (&hub.address, info.transport) {
                 (None, crate::catalog::Transport::Gatt) => {
                     err(format!("hub « {name} » : adresse Bluetooth manquante"))
@@ -638,21 +644,26 @@ impl Creation {
                 }
             }
             if let Some(led) = &hub.led
-                && crate::catalog::led_color_index(led).is_none() {
-                    err(format!("hub « {name} » : couleur de LED « {led} » inconnue"));
-                }
+                && crate::catalog::led_color_index(led).is_none()
+            {
+                err(format!("hub « {name} » : couleur de LED « {led} » inconnue"));
+            }
         }
         for (name, c) in &self.controllers {
             if !valid_name(name) {
                 err(format!("nom de manette invalide : « {name} »"));
             }
+            if c.kind == ControllerType::LegoRemote && c.mac.is_none() {
+                err(format!("télécommande « {name} » : adresse `mac` manquante"));
+            }
             if c.mac.is_none() && c.name.is_none() {
                 err(format!("manette « {name} » : indiquer `mac` ou `name`"));
             }
             if let Some(m) = &c.mac
-                && !valid_mac(m) {
-                    err(format!("manette « {name} » : adresse « {m} » invalide"));
-                }
+                && !valid_mac(m)
+            {
+                err(format!("manette « {name} » : adresse « {m} » invalide"));
+            }
         }
         if self.profiles.is_empty() {
             issues.push(Issue {
@@ -668,14 +679,18 @@ impl Creation {
         }
         for (pname, p) in &self.profiles {
             if let Some(i) = &p.inherit
-                && !self.profiles.contains_key(i) {
-                    issues.push(Issue {
-                        error: true,
-                        message: format!("profil « {pname} » : hérite de « {i} » qui n'existe pas"),
-                    });
-                }
+                && !self.profiles.contains_key(i)
+            {
+                issues.push(Issue {
+                    error: true,
+                    message: format!("profil « {pname} » : hérite de « {i} » qui n'existe pas"),
+                });
+            }
             if let Err(e) = self.resolved_bindings(pname) {
-                issues.push(Issue { error: true, message: e });
+                issues.push(Issue {
+                    error: true,
+                    message: e,
+                });
                 continue;
             }
             for (i, b) in p.bindings.iter().enumerate() {
@@ -688,14 +703,18 @@ impl Creation {
                 }
             }
         }
-        for (field, v) in [("next", &self.profile_switch.next), ("prev", &self.profile_switch.prev)] {
+        for (field, v) in [
+            ("next", &self.profile_switch.next),
+            ("prev", &self.profile_switch.prev),
+        ] {
             if let Some(v) = v
-                && let Some(m) = self.check_input(v) {
-                    issues.push(Issue {
-                        error: true,
-                        message: format!("profile_switch.{field} : {m}"),
-                    });
-                }
+                && let Some(m) = self.check_input(v)
+            {
+                issues.push(Issue {
+                    error: true,
+                    message: format!("profile_switch.{field} : {m}"),
+                });
+            }
         }
         for (sname, s) in &self.sequences {
             for (i, step) in s.steps.iter().enumerate() {
@@ -735,14 +754,22 @@ impl Creation {
             return Some(format!("hub « {} » non déclaré", c.hub));
         };
         if hub.kind.port(&c.port).is_none() {
-            return Some(format!("le port {} n'existe pas sur le hub « {} »", c.port, c.hub));
+            return Some(format!(
+                "le port {} n'existe pas sur le hub « {} »",
+                c.port, c.hub
+            ));
         }
         None
     }
 
     fn check_binding(&self, b: &Binding) -> Vec<Issue> {
         let mut out = vec![];
-        let mut e = |m: String| out.push(Issue { error: true, message: m });
+        let mut e = |m: String| {
+            out.push(Issue {
+                error: true,
+                message: m,
+            })
+        };
         if let Some(m) = self.check_input(&b.input) {
             e(m);
         }
@@ -872,7 +899,11 @@ prev = "pad1:Guide+DPad_Left"
     #[test]
     fn erreurs_detectees() {
         let mut c = parse_creation(TRAIN).unwrap();
-        c.hubs.get_mut("loco").unwrap().channels.insert("C".into(), ChannelConfig::default());
+        c.hubs
+            .get_mut("loco")
+            .unwrap()
+            .channels
+            .insert("C".into(), ChannelConfig::default());
         c.profiles.get_mut("conduite").unwrap().bindings.push(Binding {
             input: "pad2:A".into(),
             target: Targets::One("loco:Z".into()),
@@ -889,7 +920,11 @@ prev = "pad1:Guide+DPad_Left"
         let mut c = parse_creation(TRAIN).unwrap();
         c.profiles.get_mut("conduite").unwrap().inherit = Some("manoeuvre".into());
         assert!(c.resolved_bindings("conduite").is_err());
-        assert!(c.validate().iter().any(|i| i.error && i.message.contains("circulaire")));
+        assert!(
+            c.validate()
+                .iter()
+                .any(|i| i.error && i.message.contains("circulaire"))
+        );
     }
 
     #[test]
@@ -902,7 +937,10 @@ prev = "pad1:Guide+DPad_Left"
         let i = InputRef::parse("RT").unwrap();
         assert_eq!(i.controller, ANY_CONTROLLER);
         let i = InputRef::parse("raw:key:0x120").unwrap();
-        assert_eq!((i.controller.as_str(), i.control.as_str()), ("any", "raw:key:0x120"));
+        assert_eq!(
+            (i.controller.as_str(), i.control.as_str()),
+            ("any", "raw:key:0x120")
+        );
         assert!(InputRef::parse("pad1:").is_none());
         assert_eq!(ChannelRef::parse("loco:a").unwrap().port, "A");
         assert!(ChannelRef::parse("loco").is_none());
@@ -913,7 +951,10 @@ prev = "pad1:Guide+DPad_Left"
         let c = parse_creation(TRAIN).unwrap();
         let text = toml::to_string_pretty(&c).unwrap();
         let c2 = parse_creation(&text).unwrap();
-        assert_eq!(c2.resolved_bindings("conduite").unwrap(), c.resolved_bindings("conduite").unwrap());
+        assert_eq!(
+            c2.resolved_bindings("conduite").unwrap(),
+            c.resolved_bindings("conduite").unwrap()
+        );
     }
 
     #[test]

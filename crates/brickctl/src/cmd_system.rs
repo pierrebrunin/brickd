@@ -78,7 +78,11 @@ fn systemctl(args: &[&str]) -> Result<()> {
         a.push("systemctl");
     }
     a.extend_from_slice(args);
-    let ok = if root { sh("systemctl", &a)? } else { sh("sudo", &a)? };
+    let ok = if root {
+        sh("systemctl", &a)?
+    } else {
+        sh("sudo", &a)?
+    };
     if !ok {
         bail!("systemctl {} a échoué", args.join(" "));
     }
@@ -131,17 +135,28 @@ pub fn config(creation: Option<String>, cmd: ConfigCmd) -> Result<()> {
                     "# Réglages de brickd (voir `brickctl config path`)\n\n{}",
                     toml::to_string_pretty(&config::Settings::default())?
                 );
-                ui::info(format!("{} n'existe pas : valeurs par défaut proposées", path.display()));
+                ui::info(format!(
+                    "{} n'existe pas : valeurs par défaut proposées",
+                    path.display()
+                ));
                 let tmp = std::env::temp_dir().join("brickd.toml");
                 std::fs::write(&tmp, text)?;
-                bail!("modèle écrit dans {} : le copier dans {} (avec sudo)", tmp.display(), path.display());
+                bail!(
+                    "modèle écrit dans {} : le copier dans {} (avec sudo)",
+                    tmp.display(),
+                    path.display()
+                );
             }
-            let editor = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "nano".into());
+            let editor = std::env::var("VISUAL")
+                .or_else(|_| std::env::var("EDITOR"))
+                .unwrap_or_else(|_| "nano".into());
             sh(&editor, &[&path.to_string_lossy()])?;
             match config::load_settings() {
                 Ok(_) => {
                     let _: serde_json::Value = client::call(method::RELOAD, ())?;
-                    ui::ok("réglages relus (la fréquence et l'adaptateur s'appliquent au prochain redémarrage)");
+                    ui::ok(
+                        "réglages relus (la fréquence et l'adaptateur s'appliquent au prochain redémarrage)",
+                    );
                 }
                 Err(e) => ui::fail(e),
             }
@@ -158,7 +173,10 @@ pub fn service(cmd: ServiceCmd) -> Result<()> {
                 bail!("à lancer avec sudo");
             }
             let _ = sh("systemctl", &["disable", "--now", "brickd"]);
-            for f in ["/etc/systemd/system/brickd.service", "/etc/dbus-1/system.d/brickd.conf"] {
+            for f in [
+                "/etc/systemd/system/brickd.service",
+                "/etc/dbus-1/system.d/brickd.conf",
+            ] {
                 let _ = std::fs::remove_file(f);
             }
             let _ = sh("systemctl", &["daemon-reload"]);
@@ -214,9 +232,12 @@ fn install(brickd: Option<String>) -> Result<()> {
     sh("systemctl", &["daemon-reload"])?;
     ui::ok("service installé");
     if let Ok(user) = std::env::var("SUDO_USER")
-        && sh("usermod", &["-aG", "brickd", &user])? {
-            ui::ok(format!("{user} ajouté au groupe brickd (se reconnecter pour en profiter)"));
-        }
+        && sh("usermod", &["-aG", "brickd", &user])?
+    {
+        ui::ok(format!(
+            "{user} ajouté au groupe brickd (se reconnecter pour en profiter)"
+        ));
+    }
     if ui::confirm("Démarrer brickd maintenant et à chaque démarrage ?", true)? {
         sh("systemctl", &["enable", "--now", "brickd"])?;
         ui::ok("brickd démarré");
@@ -244,30 +265,54 @@ pub fn doctor() -> Result<()> {
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
-    check(bt_active, "bluetooth.service actif", "bluetooth.service arrêté : sudo systemctl enable --now bluetooth");
+    check(
+        bt_active,
+        "bluetooth.service actif",
+        "bluetooth.service arrêté : sudo systemctl enable --now bluetooth",
+    );
     let powered = Command::new("bluetoothctl")
         .arg("show")
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).contains("Powered: yes"))
         .unwrap_or(false);
-    check(powered, "adaptateur Bluetooth allumé", "adaptateur Bluetooth éteint ou absent (bluetoothctl power on)");
+    check(
+        powered,
+        "adaptateur Bluetooth allumé",
+        "adaptateur Bluetooth éteint ou absent (bluetoothctl power on)",
+    );
     let modules = read("/proc/modules").unwrap_or_default();
     if modules.contains("hid_xpadneo") {
         ui::ok("pilote xpadneo chargé (manettes Xbox)");
     } else {
-        println!("  {}", ui::dim("pilote xpadneo absent : facultatif, le pilote du noyau suffit pour les manettes Xbox récentes"));
+        println!(
+            "  {}",
+            ui::dim(
+                "pilote xpadneo absent : facultatif, le pilote du noyau suffit pour les manettes Xbox récentes"
+            )
+        );
     }
     if read("/sys/module/bluetooth/parameters/disable_ertm").as_deref() == Some("Y") {
-        println!("  {}", ui::dim("ERTM désactivé (utile seulement pour les anciennes manettes Xbox One)"));
+        println!(
+            "  {}",
+            ui::dim("ERTM désactivé (utile seulement pour les anciennes manettes Xbox One)")
+        );
     }
     let service = Path::new("/etc/systemd/system/brickd.service").exists()
         || Path::new("/usr/lib/systemd/system/brickd.service").exists();
-    check(service, "service brickd installé", "service brickd non installé : sudo brickctl service install");
+    check(
+        service,
+        "service brickd installé",
+        "service brickd non installé : sudo brickctl service install",
+    );
 
     ui::title("Démon");
     let st = match cmd_status::fetch() {
         Ok(s) => {
-            ui::ok(format!("brickd {} répond sur {}", s.version, paths::socket().display()));
+            ui::ok(format!(
+                "brickd {} répond sur {}",
+                s.version,
+                paths::socket().display()
+            ));
             s
         }
         Err(e) => {
@@ -281,7 +326,11 @@ pub fn doctor() -> Result<()> {
         (Some(c), Some(e)) => ui::fail(format!("création « {c} » : {e}")),
     }
     for i in &st.issues {
-        if i.error { ui::fail(&i.message) } else { ui::warn(&i.message) }
+        if i.error {
+            ui::fail(&i.message)
+        } else {
+            ui::warn(&i.message)
+        }
     }
 
     ui::title("Hubs");
@@ -303,7 +352,10 @@ pub fn doctor() -> Result<()> {
                 "{} : {}{}",
                 h.name,
                 h.state.label(),
-                h.last_error.as_ref().map(|e| format!(" ({e})")).unwrap_or_default()
+                h.last_error
+                    .as_ref()
+                    .map(|e| format!(" ({e})"))
+                    .unwrap_or_default()
             )),
         }
         if h.battery.is_some_and(|b| b < 20) {
@@ -319,11 +371,19 @@ pub fn doctor() -> Result<()> {
     for g in &pads {
         let what = format!("{} {}", g.name, g.mac.clone().unwrap_or_default());
         match (g.connected, g.path.is_some()) {
-            (true, true) => ui::ok(format!("{what} : connectée ({})", g.path.clone().unwrap_or_default())),
+            (true, true) => ui::ok(format!(
+                "{what} : connectée ({})",
+                g.path.clone().unwrap_or_default()
+            )),
             (true, false) => ui::fail(format!(
                 "{what} : connectée en Bluetooth mais absente de /dev/input (pilote HID du noyau ?)"
             )),
-            (false, _) => println!("  {}", ui::dim(format!("{what} : éteinte (appuyer sur le bouton central pour la connecter)"))),
+            (false, _) => println!(
+                "  {}",
+                ui::dim(format!(
+                    "{what} : éteinte (appuyer sur le bouton central pour la connecter)"
+                ))
+            ),
         }
     }
     for c in &st.controllers {
@@ -339,10 +399,21 @@ pub fn debug(cmd: DebugCmd) -> Result<()> {
         DebugCmd::Input => {
             println!("Événements des manettes (pilotage non suspendu). Ctrl-C pour quitter.");
             let mut c = client::connect()?;
-            let _: serde_json::Value = c.stream(method::INPUT_WATCH, WatchInputs { exclusive: false }, |e: InputEvent| {
-                println!("{:<6} {:<18} {:<14} {:+.3}  {}", e.controller, e.device, e.control, e.value, ui::dim(controls::label(&e.control)));
-                true
-            })?;
+            let _: serde_json::Value = c.stream(
+                method::INPUT_WATCH,
+                WatchInputs { exclusive: false },
+                |e: InputEvent| {
+                    println!(
+                        "{:<6} {:<18} {:<14} {:+.3}  {}",
+                        e.controller,
+                        e.device,
+                        e.control,
+                        e.value,
+                        ui::dim(controls::label(&e.control))
+                    );
+                    true
+                },
+            )?;
             Ok(())
         }
         DebugCmd::Adverts => {
@@ -374,7 +445,11 @@ pub fn setup() -> Result<()> {
         let mut opts = all.clone();
         opts.push("(nouvelle création)".into());
         let i = ui::pick_index("Création à configurer :", opts, 0)?;
-        if i == all.len() { cmd_creation::create_interactive(None)? } else { all[i].clone() }
+        if i == all.len() {
+            cmd_creation::create_interactive(None)?
+        } else {
+            all[i].clone()
+        }
     };
     cmd_creation::activate(&cname)?;
 
@@ -382,7 +457,10 @@ pub fn setup() -> Result<()> {
     loop {
         let c = config::load_creation(&cname)?;
         if !c.hubs.is_empty() {
-            println!("  hubs : {}", c.hubs.keys().cloned().collect::<Vec<_>>().join(", "));
+            println!(
+                "  hubs : {}",
+                c.hubs.keys().cloned().collect::<Vec<_>>().join(", ")
+            );
             if !ui::confirm("Ajouter un autre hub ?", false)? {
                 break;
             }
@@ -396,7 +474,10 @@ pub fn setup() -> Result<()> {
     loop {
         let c = config::load_creation(&cname)?;
         if !c.controllers.is_empty() {
-            println!("  manettes : {}", c.controllers.keys().cloned().collect::<Vec<_>>().join(", "));
+            println!(
+                "  manettes : {}",
+                c.controllers.keys().cloned().collect::<Vec<_>>().join(", ")
+            );
             if !ui::confirm("Ajouter une autre manette ?", false)? {
                 break;
             }
@@ -420,6 +501,8 @@ pub fn setup() -> Result<()> {
     } else if ui::confirm("Démarrer brickd automatiquement au boot ?", true)? {
         systemctl(&["enable", "brickd"])?;
     }
-    ui::ok(format!("terminé : « {cname} » est prête. `brickctl status` pour vérifier, `brickctl monitor` pour voir en direct."));
+    ui::ok(format!(
+        "terminé : « {cname} » est prête. `brickctl status` pour vérifier, `brickctl monitor` pour voir en direct."
+    ));
     Ok(())
 }

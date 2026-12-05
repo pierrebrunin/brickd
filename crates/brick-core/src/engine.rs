@@ -6,9 +6,7 @@
 //! (lumières), déjà bridées et inversées selon la configuration.
 
 use crate::catalog::ChannelKind;
-use crate::config::{
-    Action, Binding, ChannelRef, Creation, Curve, EmergencyStop, InputRef, Mode, Range,
-};
+use crate::config::{Action, Binding, ChannelRef, Creation, Curve, EmergencyStop, InputRef, Mode, Range};
 use crate::controls::{self, ControlKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
@@ -21,17 +19,35 @@ pub enum Effect {
     SequenceStarted(String),
     SequenceFinished(String),
     /// Faire tourner un moteur pas à pas d'un certain angle.
-    StepperMove { channel: ChannelRef, degrees: i32 },
+    StepperMove {
+        channel: ChannelRef,
+        degrees: i32,
+    },
 }
 
 #[derive(Debug, Clone)]
 enum Behaviour {
-    Button { value: f32 },
-    Toggle { value: f32 },
-    Axis { range: Range, invert: bool, deadzone: f32, curve: Curve, max: f32 },
+    Button {
+        value: f32,
+    },
+    Toggle {
+        value: f32,
+    },
+    Axis {
+        range: Range,
+        invert: bool,
+        deadzone: f32,
+        curve: Curve,
+        max: f32,
+    },
     /// Accumulateur par canal (crans de train, luminosité…).
-    Accum { delta: f32 },
-    Action { action: Action, arg: Option<String> },
+    Accum {
+        delta: f32,
+    },
+    Action {
+        action: Action,
+        arg: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -74,7 +90,12 @@ fn pct(v: Option<f32>, default: f32) -> f32 {
 
 fn compile(b: &Binding) -> Option<Compiled> {
     let input = InputRef::parse(&b.input)?;
-    let targets: Vec<ChannelRef> = b.target.list().into_iter().filter_map(ChannelRef::parse).collect();
+    let targets: Vec<ChannelRef> = b
+        .target
+        .list()
+        .into_iter()
+        .filter_map(ChannelRef::parse)
+        .collect();
     let behaviour = if let Some(action) = b.action {
         let arg = match action {
             Action::Profile => b.profile.clone(),
@@ -90,27 +111,37 @@ fn compile(b: &Binding) -> Option<Compiled> {
         });
         let sign = if b.invert { -1.0 } else { 1.0 };
         match mode {
-            Mode::Button => Behaviour::Button { value: sign * pct(b.value, 100.0) },
-            Mode::Toggle => Behaviour::Toggle { value: sign * pct(b.value, 100.0) },
+            Mode::Button => Behaviour::Button {
+                value: sign * pct(b.value, 100.0),
+            },
+            Mode::Toggle => Behaviour::Toggle {
+                value: sign * pct(b.value, 100.0),
+            },
             Mode::Axis => Behaviour::Axis {
                 range: b.range.unwrap_or_default(),
                 invert: b.invert,
-                deadzone: pct(
-                    b.deadzone,
-                    if kind == ControlKind::Stick { 8.0 } else { 2.0 },
-                ),
+                deadzone: pct(b.deadzone, if kind == ControlKind::Stick { 8.0 } else { 2.0 }),
                 curve: b.curve.unwrap_or_default(),
                 max: pct(b.max, 100.0),
             },
             Mode::TrainStep => {
                 let steps = b.steps.unwrap_or(5).max(1) as f32;
-                Behaviour::Accum { delta: sign * b.step.unwrap_or(1.0) / steps }
+                Behaviour::Accum {
+                    delta: sign * b.step.unwrap_or(1.0) / steps,
+                }
             }
-            Mode::Step => Behaviour::Accum { delta: sign * pct(b.step, 10.0) },
+            Mode::Step => Behaviour::Accum {
+                delta: sign * pct(b.step, 10.0),
+            },
         }
     };
     let key = format!("{}>{}", b.input, b.target.list().join(","));
-    Some(Compiled { input, targets, behaviour, key })
+    Some(Compiled {
+        input,
+        targets,
+        behaviour,
+        key,
+    })
 }
 
 /// Applique plage, zone morte, courbe, bride et inversion à un axe.
@@ -137,11 +168,7 @@ pub fn shape_axis(v: f32, range: Range, deadzone: f32, curve: Curve, max: f32, i
 impl Engine {
     /// Prépare le moteur pour une création. `profile` : profil de départ
     /// (sinon celui marqué `default`).
-    pub fn new(
-        creation: Creation,
-        emergency: Option<&EmergencyStop>,
-        profile: Option<&str>,
-    ) -> Engine {
+    pub fn new(creation: Creation, emergency: Option<&EmergencyStop>, profile: Option<&str>) -> Engine {
         let profiles: Vec<String> = creation.profiles.keys().cloned().collect();
         let start = profile
             .filter(|p| creation.profiles.contains_key(*p))
@@ -159,7 +186,13 @@ impl Engine {
         };
         for (hub, h) in &creation.hubs {
             for port in h.channels.keys() {
-                add(ChannelRef { hub: hub.clone(), port: port.to_uppercase() }, &creation);
+                add(
+                    ChannelRef {
+                        hub: hub.clone(),
+                        port: port.to_uppercase(),
+                    },
+                    &creation,
+                );
             }
         }
         for p in creation.profiles.values() {
@@ -251,7 +284,11 @@ impl Engine {
     }
 
     fn held(&self, alias: &str, control: &str) -> bool {
-        self.inputs.get(&(alias.to_string(), control.to_string())).copied().unwrap_or(0.0) > 0.5
+        self.inputs
+            .get(&(alias.to_string(), control.to_string()))
+            .copied()
+            .unwrap_or(0.0)
+            > 0.5
     }
 
     fn modifiers_held(&self, alias: &str, i: &InputRef) -> bool {
@@ -262,10 +299,13 @@ impl Engine {
     fn input_value(&self, i: &InputRef) -> f32 {
         let mut best = 0.0f32;
         for ((alias, control), v) in &self.inputs {
-            if *control == i.control && i.matches_controller(alias) && self.modifiers_held(alias, i)
-                && v.abs() > best.abs() {
-                    best = *v;
-                }
+            if *control == i.control
+                && i.matches_controller(alias)
+                && self.modifiers_held(alias, i)
+                && v.abs() > best.abs()
+            {
+                best = *v;
+            }
         }
         best
     }
@@ -314,15 +354,19 @@ impl Engine {
             .any(|i| matches(i) && !i.modifiers.is_empty() && self.modifiers_held(alias, i));
 
         if let Some(i) = &self.switch_next
-            && matches(i) && self.modifiers_held(alias, i) {
-                effects.extend(self.cycle_profile(1));
-                return effects;
-            }
+            && matches(i)
+            && self.modifiers_held(alias, i)
+        {
+            effects.extend(self.cycle_profile(1));
+            return effects;
+        }
         if let Some(i) = &self.switch_prev
-            && matches(i) && self.modifiers_held(alias, i) {
-                effects.extend(self.cycle_profile(-1));
-                return effects;
-            }
+            && matches(i)
+            && self.modifiers_held(alias, i)
+        {
+            effects.extend(self.cycle_profile(-1));
+            return effects;
+        }
 
         let hits: Vec<Compiled> = self
             .bindings
@@ -408,7 +452,11 @@ impl Engine {
             let seq = self.creation.sequences.get(&s.name);
             !seq.is_some_and(|q| {
                 q.steps.iter().any(|st| {
-                    st.target.list().iter().filter_map(|t| ChannelRef::parse(t)).any(|t| targets.contains(&t))
+                    st.target
+                        .list()
+                        .iter()
+                        .filter_map(|t| ChannelRef::parse(t))
+                        .any(|t| targets.contains(&t))
                 })
             })
         });
@@ -441,7 +489,10 @@ impl Engine {
             return None;
         }
         self.sequences.retain(|s| s.name != name);
-        self.sequences.push(RunningSequence { name: name.to_string(), start: now });
+        self.sequences.push(RunningSequence {
+            name: name.to_string(),
+            start: now,
+        });
         Some(Effect::SequenceStarted(name.to_string()))
     }
 
@@ -476,7 +527,9 @@ impl Engine {
         }
         let creation = &self.creation;
         self.sequences.retain(|s| {
-            let Some(seq) = creation.sequences.get(&s.name) else { return false };
+            let Some(seq) = creation.sequences.get(&s.name) else {
+                return false;
+            };
             let total: u64 = seq.steps.iter().map(|st| st.duration_ms).sum();
             let done = !seq.repeat && now.duration_since(s.start).as_millis() as u64 >= total;
             if done {
@@ -489,8 +542,11 @@ impl Engine {
 
     /// Consignes finales de chaque canal.
     pub fn outputs(&self, now: Instant) -> BTreeMap<ChannelRef, f32> {
-        let mut sum: BTreeMap<ChannelRef, f32> =
-            self.channels.keys().map(|c| (c.clone(), self.accum.get(c).copied().unwrap_or(0.0))).collect();
+        let mut sum: BTreeMap<ChannelRef, f32> = self
+            .channels
+            .keys()
+            .map(|c| (c.clone(), self.accum.get(c).copied().unwrap_or(0.0)))
+            .collect();
 
         for b in &self.bindings {
             let contrib = match &b.behaviour {
@@ -508,9 +564,20 @@ impl Engine {
                         0.0
                     }
                 }
-                Behaviour::Axis { range, invert, deadzone, curve, max } => {
-                    shape_axis(self.input_value(&b.input), *range, *deadzone, *curve, *max, *invert)
-                }
+                Behaviour::Axis {
+                    range,
+                    invert,
+                    deadzone,
+                    curve,
+                    max,
+                } => shape_axis(
+                    self.input_value(&b.input),
+                    *range,
+                    *deadzone,
+                    *curve,
+                    *max,
+                    *invert,
+                ),
                 _ => 0.0,
             };
             if contrib != 0.0 {
@@ -526,7 +593,9 @@ impl Engine {
         }
 
         for s in &self.sequences {
-            let Some(seq) = self.creation.sequences.get(&s.name) else { continue };
+            let Some(seq) = self.creation.sequences.get(&s.name) else {
+                continue;
+            };
             let total: u64 = seq.steps.iter().map(|st| st.duration_ms).sum::<u64>().max(1);
             let mut t = now.duration_since(s.start).as_millis() as u64;
             if seq.repeat {
@@ -538,9 +607,10 @@ impl Engine {
                 if t < acc {
                     for target in st.target.list() {
                         if let Some(c) = ChannelRef::parse(target)
-                            && let Some(v) = sum.get_mut(&c) {
-                                *v += st.value / 100.0;
-                            }
+                            && let Some(v) = sum.get_mut(&c)
+                        {
+                            *v += st.value / 100.0;
+                        }
                     }
                     break;
                 }
@@ -569,7 +639,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{parse_creation, Sequence, SequenceStep, Targets};
+    use crate::config::{Sequence, SequenceStep, Targets, parse_creation};
 
     const TRAIN: &str = include_str!("../../../examples/train.toml");
 
@@ -577,7 +647,10 @@ mod tests {
         let c = parse_creation(TRAIN).unwrap();
         Engine::new(
             c,
-            Some(&EmergencyStop { input: "Guide".into(), hold_ms: 1000 }),
+            Some(&EmergencyStop {
+                input: "Guide".into(),
+                hold_ms: 1000,
+            }),
             None,
         )
     }
@@ -717,7 +790,13 @@ mod tests {
     #[test]
     fn inversion_du_canal() {
         let mut c = parse_creation(TRAIN).unwrap();
-        c.hubs.get_mut("loco").unwrap().channels.get_mut("A").unwrap().invert = true;
+        c.hubs
+            .get_mut("loco")
+            .unwrap()
+            .channels
+            .get_mut("A")
+            .unwrap()
+            .invert = true;
         let mut e = Engine::new(c, None, None);
         let t = Instant::now();
         press(&mut e, "RB", t);
@@ -732,8 +811,16 @@ mod tests {
             Sequence {
                 repeat: false,
                 steps: vec![
-                    SequenceStep { target: Targets::One("loco:A".into()), value: 50.0, duration_ms: 1000 },
-                    SequenceStep { target: Targets::One("loco:A".into()), value: -50.0, duration_ms: 1000 },
+                    SequenceStep {
+                        target: Targets::One("loco:A".into()),
+                        value: 50.0,
+                        duration_ms: 1000,
+                    },
+                    SequenceStep {
+                        target: Targets::One("loco:A".into()),
+                        value: -50.0,
+                        duration_ms: 1000,
+                    },
                 ],
             },
         );
@@ -749,8 +836,14 @@ mod tests {
 
     #[test]
     fn forme_des_axes() {
-        assert_eq!(shape_axis(-0.5, Range::Positive, 0.0, Curve::Linear, 1.0, false), 0.0);
-        assert_eq!(shape_axis(-0.5, Range::Negative, 0.0, Curve::Linear, 1.0, false), 0.5);
+        assert_eq!(
+            shape_axis(-0.5, Range::Positive, 0.0, Curve::Linear, 1.0, false),
+            0.0
+        );
+        assert_eq!(
+            shape_axis(-0.5, Range::Negative, 0.0, Curve::Linear, 1.0, false),
+            0.5
+        );
         assert_eq!(shape_axis(0.05, Range::Full, 0.1, Curve::Linear, 1.0, false), 0.0);
         assert!((shape_axis(0.5, Range::Full, 0.0, Curve::Exponential, 1.0, false) - 0.25).abs() < 1e-6);
         assert_eq!(shape_axis(1.0, Range::Full, 0.0, Curve::Linear, 0.5, true), -0.5);

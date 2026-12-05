@@ -23,8 +23,14 @@ pub struct GamepadDev {
 #[derive(Debug)]
 pub enum InputMsg {
     Added(GamepadDev),
-    Event { path: String, control: String, value: f32 },
-    Removed { path: String },
+    Event {
+        path: String,
+        control: String,
+        value: f32,
+    },
+    Removed {
+        path: String,
+    },
 }
 
 enum DevCmd {
@@ -57,18 +63,32 @@ fn describe(dev: &Device) -> DeviceDesc {
         .get_absinfo()
         .map(|it| {
             it.map(|(code, info)| {
-                (code.0, AbsRange { min: info.minimum(), max: info.maximum(), flat: info.flat() })
+                (
+                    code.0,
+                    AbsRange {
+                        min: info.minimum(),
+                        max: info.maximum(),
+                        flat: info.flat(),
+                    },
+                )
             })
             .collect()
         })
         .unwrap_or_default();
-    DeviceDesc { vendor: id.vendor(), product: id.product(), keys, abs }
+    DeviceDesc {
+        vendor: id.vendor(),
+        product: id.product(),
+        keys,
+        abs,
+    }
 }
 
 impl Inputs {
     /// Lance la surveillance de /dev/input.
     pub fn start(tx: mpsc::Sender<InputMsg>) -> Inputs {
-        let inputs = Inputs { devices: Arc::new(Mutex::new(HashMap::new())) };
+        let inputs = Inputs {
+            devices: Arc::new(Mutex::new(HashMap::new())),
+        };
         let me = inputs.clone();
         tokio::spawn(async move {
             let mut ignored: HashSet<PathBuf> = HashSet::new();
@@ -79,7 +99,11 @@ impl Inputs {
                     .flatten()
                     .flatten()
                     .map(|e| e.path())
-                    .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("event")))
+                    .filter(|p| {
+                        p.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.starts_with("event"))
+                    })
                     .collect();
                 ignored.retain(|p| present.contains(p));
                 for p in &present {
@@ -138,7 +162,10 @@ impl Inputs {
             key
         );
         let (cmd_tx, cmd_rx) = mpsc::channel(4);
-        self.devices.lock().unwrap().insert(key.clone(), (info.clone(), cmd_tx));
+        self.devices
+            .lock()
+            .unwrap()
+            .insert(key.clone(), (info.clone(), cmd_tx));
         let stream = dev.into_event_stream()?;
         let devices = self.devices.clone();
         tokio::spawn(async move {
@@ -152,7 +179,13 @@ impl Inputs {
     }
 
     pub fn list(&self) -> Vec<GamepadDev> {
-        let mut v: Vec<GamepadDev> = self.devices.lock().unwrap().values().map(|(d, _)| d.clone()).collect();
+        let mut v: Vec<GamepadDev> = self
+            .devices
+            .lock()
+            .unwrap()
+            .values()
+            .map(|(d, _)| d.clone())
+            .collect();
         v.sort_by(|a, b| a.path.cmp(&b.path));
         v
     }

@@ -29,7 +29,10 @@ pub enum CreationCmd {
     /// Supprime une création.
     Rm { name: String },
     /// Écrit une création dans un fichier (ou sur la sortie standard).
-    Export { name: Option<String>, file: Option<PathBuf> },
+    Export {
+        name: Option<String>,
+        file: Option<PathBuf>,
+    },
     /// Importe un fichier de création.
     Import {
         file: PathBuf,
@@ -48,9 +51,10 @@ pub fn resolve(opt: Option<String>) -> Result<String> {
         return Ok(n);
     }
     if let Ok(s) = cmd_status::fetch()
-        && let Some(c) = s.creation {
-            return Ok(c);
-        }
+        && let Some(c) = s.creation
+    {
+        return Ok(c);
+    }
     let all = config::list_creations();
     match all.len() {
         0 => {
@@ -89,7 +93,12 @@ pub fn create_interactive(name: Option<String>) -> Result<String> {
 }
 
 pub fn activate(name: &str) -> Result<()> {
-    let s: Status = client::call(method::CREATION_USE, UseCreation { name: Some(name.to_string()) })?;
+    let s: Status = client::call(
+        method::CREATION_USE,
+        UseCreation {
+            name: Some(name.to_string()),
+        },
+    )?;
     match s.creation_error {
         Some(e) => ui::warn(format!("« {name} » activée mais non chargée : {e}")),
         None => ui::ok(format!("« {name} » est la création active")),
@@ -116,8 +125,14 @@ pub fn run(cmd: CreationCmd) -> Result<()> {
                 ui::info("aucune création (`brickctl creation new`)");
             }
             for n in all {
-                let mark = if active.as_deref() == Some(n.as_str()) { "●" } else { " " };
-                let desc = config::load_creation(&n).map(|c| c.description).unwrap_or_else(|e| format!("(illisible : {e})"));
+                let mark = if active.as_deref() == Some(n.as_str()) {
+                    "●"
+                } else {
+                    " "
+                };
+                let desc = config::load_creation(&n)
+                    .map(|c| c.description)
+                    .unwrap_or_else(|e| format!("(illisible : {e})"));
                 println!("{mark} {n:<16} {}", ui::dim(desc));
             }
             Ok(())
@@ -169,7 +184,8 @@ pub fn run(cmd: CreationCmd) -> Result<()> {
             Ok(())
         }
         CreationCmd::Import { file, name } => {
-            let text = std::fs::read_to_string(&file).with_context(|| format!("lecture de {}", file.display()))?;
+            let text =
+                std::fs::read_to_string(&file).with_context(|| format!("lecture de {}", file.display()))?;
             let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| anyhow!("{e}"))?;
             let name = match name {
                 Some(n) => n,
@@ -179,11 +195,15 @@ pub fn run(cmd: CreationCmd) -> Result<()> {
                     .map(str::to_owned)
                     .ok_or_else(|| anyhow!("le fichier n'a pas de champ `name` : utiliser --name"))?,
             };
-            if Doc::exists(&name) && !ui::confirm(&format!("« {name} » existe déjà. La remplacer ?"), false)? {
+            if Doc::exists(&name) && !ui::confirm(&format!("« {name} » existe déjà. La remplacer ?"), false)?
+            {
                 return Ok(());
             }
             doc["name"] = toml_edit::value(name.as_str());
-            let d = Doc { name: name.clone(), doc };
+            let d = Doc {
+                name: name.clone(),
+                doc,
+            };
             print_issues(&d.save()?);
             ui::ok(format!("« {name} » importée"));
             Ok(())
@@ -192,7 +212,9 @@ pub fn run(cmd: CreationCmd) -> Result<()> {
 }
 
 fn edit(name: &str) -> Result<()> {
-    let editor = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "nano".into());
+    let editor = std::env::var("VISUAL")
+        .or_else(|_| std::env::var("EDITOR"))
+        .unwrap_or_else(|_| "nano".into());
     let tmp = std::env::temp_dir().join(format!("brickctl-{name}-{}.toml", std::process::id()));
     std::fs::copy(paths::creation_file(name), &tmp)?;
     loop {
@@ -205,9 +227,13 @@ fn edit(name: &str) -> Result<()> {
         }
         let text = std::fs::read_to_string(&tmp)?;
         let doc: Result<toml_edit::DocumentMut, _> = text.parse();
-        let result = doc
-            .map_err(|e| anyhow!("{e}"))
-            .and_then(|doc| Doc { name: name.to_string(), doc }.save());
+        let result = doc.map_err(|e| anyhow!("{e}")).and_then(|doc| {
+            Doc {
+                name: name.to_string(),
+                doc,
+            }
+            .save()
+        });
         match result {
             Ok(issues) => {
                 print_issues(&issues);

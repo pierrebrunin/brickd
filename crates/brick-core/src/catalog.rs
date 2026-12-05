@@ -54,6 +54,8 @@ pub enum HubKind {
     LegoSpikeEssential,
     LegoSpikePrime,
     LegoWedo2,
+    /// Télécommande 88010 : se déclare comme manette, pas comme hub.
+    LegoRemote,
     Sbrick,
     SbrickPlus,
     Buwizz2,
@@ -104,11 +106,19 @@ pub struct PortInfo {
 }
 
 const fn port(name: &'static str, id: u8) -> PortInfo {
-    PortInfo { name, id, encoder: true }
+    PortInfo {
+        name,
+        id,
+        encoder: true,
+    }
 }
 
 const fn plain(name: &'static str, id: u8) -> PortInfo {
-    PortInfo { name, id, encoder: false }
+    PortInfo {
+        name,
+        id,
+        encoder: false,
+    }
 }
 
 /// Fiche descriptive d'un modèle de hub.
@@ -208,6 +218,16 @@ pub const HUBS: &[HubInfo] = &[
         ports: &[plain("A", 1), plain("B", 2)],
         led_port: Some(6),
         lwp3_system_type: None,
+    },
+    HubInfo {
+        kind: HubKind::LegoRemote,
+        label: "Télécommande LEGO Powered Up",
+        model: "88010",
+        transport: Transport::Gatt,
+        support: SupportLevel::Experimental,
+        ports: &[],
+        led_port: Some(0x34),
+        lwp3_system_type: Some(0x42),
     },
     HubInfo {
         kind: HubKind::Sbrick,
@@ -358,6 +378,11 @@ impl HubKind {
             .map(|h| h.kind)
     }
 
+    /// Appareil d'entrée (télécommande) plutôt que hub à moteurs.
+    pub fn is_controller(self) -> bool {
+        self == HubKind::LegoRemote
+    }
+
     pub fn is_lwp3(self) -> bool {
         self.info().lwp3_system_type.is_some()
     }
@@ -473,7 +498,13 @@ pub fn lwp3_io_channel_kind(id: u16) -> Option<ChannelKind> {
     }
 }
 
-/// L'appareil possède-t-il un encodeur absolu (utilisable en servo) ?
+/// L'appareil sait-il donner sa position absolue (mode APOS) ? On s'en sert
+/// pour aligner le centre d'un servo sur le repère du moteur.
+pub fn lwp3_io_has_absolute_position(id: u16) -> bool {
+    matches!(id, 0x002E | 0x002F | 0x0030 | 0x0031 | 0x0041 | 0x004B | 0x004C)
+}
+
+/// L'appareil possède-t-il un encodeur (utilisable en servo) ?
 pub fn lwp3_io_has_encoder(id: u16) -> bool {
     matches!(
         id,

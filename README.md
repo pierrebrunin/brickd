@@ -12,7 +12,30 @@ Controller** en Bluetooth. Les autres modèles sont listés par
 `brickctl hub types` avec leur niveau de support (voir
 [SPECIFICATIONS.md](SPECIFICATIONS.md)).
 
+## Plateformes
+
+Linux x86_64 (PC), aarch64 (Raspberry Pi 3/4/5 sous système 64 bits,
+recommandé) et armv7 (Raspberry Pi sous système 32 bits). glibc ≥ 2.34 :
+Raspberry Pi OS bookworm, Debian 12, Ubuntu 22.04 ou plus récents. Seul BlueZ
+(`bluetooth.service`) est requis sur la cible.
+
 ## Installation
+
+Depuis une archive (`dist/brickd-<version>-<cible>.tar.gz`) :
+
+```sh
+tar xzf brickd-0.1.0-aarch64.tar.gz
+sudo brickd-0.1.0-aarch64/install.sh
+```
+
+Construire les archives (docker ou podman, depuis n'importe quel PC Linux) :
+
+```sh
+scripts/build-release.sh            # x86_64, aarch64 et armv7
+scripts/build-release.sh aarch64    # une seule cible
+```
+
+Depuis les sources, sur la machine cible :
 
 ```sh
 cargo build --release

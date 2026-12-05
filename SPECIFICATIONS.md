@@ -623,7 +623,9 @@ WantedBy=multi-user.target
   ajouter son utilisateur à ce groupe pour utiliser `brickctl` sans sudo.
 
 ### 6.3 Distribution
-- Binaires statiques x86_64 et aarch64 (Raspberry Pi) ; `cross` en CI.
+- Binaires x86_64, aarch64 et armv7 construits dans un conteneur Debian 12
+  (`scripts/build-release.sh`), libdbus intégrée : aucune bibliothèque à
+  installer sur la cible hormis BlueZ.
 - Paquets : AUR (PKGBUILD), `.deb` (`cargo-deb`), `cargo install`.
 - `brickctl service install` pour les installations hors paquet.
 
@@ -646,6 +648,7 @@ Home Assistant sans toucher au démon.
 |---|---|
 | Latence | < 30 ms P95 entrée → BLE (RPi 4), < 15 ms sur PC |
 | Ressources | < 15 Mo RAM, < 3 % CPU au repos sur RPi 4 |
+| Plateformes | Linux **x86_64** (PC), **aarch64** (Raspberry Pi 3/4/5 en 64 bits, recommandé) et **armv7** (Raspberry Pi 2/3/4 en 32 bits) ; glibc ≥ 2.34 (Raspberry Pi OS bookworm, Debian 12, Ubuntu 22.04 et plus récents) |
 | Démarrage | Prêt (sd_notify READY) en < 2 s après BlueZ |
 | Robustesse | 24 h de fonctionnement avec déconnexions répétées sans fuite |
 | Journaux | journald, niveaux configurables, `brickctl service logs` |

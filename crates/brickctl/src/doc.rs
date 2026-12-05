@@ -23,12 +23,15 @@ fn to_table<T: Serialize>(v: &T) -> Result<Table> {
 impl Doc {
     pub fn load(name: &str) -> Result<Doc> {
         let path = paths::creation_file(name);
-        let text = std::fs::read_to_string(&path)
-            .with_context(|| format!("lecture de {}", path.display()))?;
+        let text =
+            std::fs::read_to_string(&path).with_context(|| format!("lecture de {}", path.display()))?;
         let doc = text
             .parse::<DocumentMut>()
             .map_err(|e| anyhow!("{} : {e}", path.display()))?;
-        Ok(Doc { name: name.to_string(), doc })
+        Ok(Doc {
+            name: name.to_string(),
+            doc,
+        })
     }
 
     pub fn new(name: &str, description: &str) -> Doc {
@@ -37,7 +40,10 @@ impl Doc {
         if !description.is_empty() {
             doc["description"] = value(description);
         }
-        Doc { name: name.to_string(), doc }
+        Doc {
+            name: name.to_string(),
+            doc,
+        }
     }
 
     pub fn exists(name: &str) -> bool {
@@ -52,7 +58,11 @@ impl Doc {
     pub fn save(&self) -> Result<Vec<Issue>> {
         client::call(
             method::CREATION_SAVE,
-            SaveCreation { name: self.name.clone(), toml: self.doc.to_string(), reload: true },
+            SaveCreation {
+                name: self.name.clone(),
+                toml: self.doc.to_string(),
+                reload: true,
+            },
         )
     }
 
@@ -134,7 +144,9 @@ impl Doc {
         let p = self.section("profiles")[profile]
             .as_table_mut()
             .ok_or_else(|| anyhow!("profil « {profile} » illisible"))?;
-        let item = p.entry("bindings").or_insert(Item::ArrayOfTables(ArrayOfTables::new()));
+        let item = p
+            .entry("bindings")
+            .or_insert(Item::ArrayOfTables(ArrayOfTables::new()));
         item.as_array_of_tables_mut()
             .ok_or_else(|| anyhow!("`bindings` du profil « {profile} » doit être une liste [[…]]"))
     }
@@ -163,16 +175,26 @@ impl Doc {
         Ok(before - arr.len())
     }
 
-    pub fn set_channel_field(&mut self, hub: &str, port: &str, key: &str, v: Option<toml_edit::Value>) -> Result<()> {
+    pub fn set_channel_field(
+        &mut self,
+        hub: &str,
+        port: &str,
+        key: &str,
+        v: Option<toml_edit::Value>,
+    ) -> Result<()> {
         let h = self
             .section("hubs")
             .get_mut(hub)
             .and_then(Item::as_table_mut)
             .ok_or_else(|| anyhow!("hub « {hub} » introuvable"))?;
         let ch = h.entry("channels").or_insert(Item::Table(Table::new()));
-        let ch = ch.as_table_like_mut().ok_or_else(|| anyhow!("`channels` illisible"))?;
+        let ch = ch
+            .as_table_like_mut()
+            .ok_or_else(|| anyhow!("`channels` illisible"))?;
         let entry = ch.entry(port).or_insert(value(toml_edit::InlineTable::new()));
-        let t = entry.as_table_like_mut().ok_or_else(|| anyhow!("canal {port} illisible"))?;
+        let t = entry
+            .as_table_like_mut()
+            .ok_or_else(|| anyhow!("canal {port} illisible"))?;
         match v {
             Some(v) => {
                 t.insert(key, Item::Value(v));
@@ -208,12 +230,28 @@ mod tests {
             led: Some("blue".into()),
             channels: Default::default(),
         };
-        hub.channels.insert("A".into(), ChannelConfig { kind: ChannelKind::Motor, ..Default::default() });
-        hub.channels.insert("B".into(), ChannelConfig { kind: ChannelKind::Light, ..Default::default() });
+        hub.channels.insert(
+            "A".into(),
+            ChannelConfig {
+                kind: ChannelKind::Motor,
+                ..Default::default()
+            },
+        );
+        hub.channels.insert(
+            "B".into(),
+            ChannelConfig {
+                kind: ChannelKind::Light,
+                ..Default::default()
+            },
+        );
         d.set_hub("loco", &hub).unwrap();
         d.set_controller(
             "pad1",
-            &ControllerConfig { mac: Some("44:16:22:FE:D8:D4".into()), name: Some("Xbox".into()), ..Default::default() },
+            &ControllerConfig {
+                mac: Some("44:16:22:FE:D8:D4".into()),
+                name: Some("Xbox".into()),
+                ..Default::default()
+            },
         )
         .unwrap();
         d.ensure_profile("conduite", true);
@@ -234,10 +272,15 @@ mod tests {
         assert!(text.contains("A = { kind = \"motor\" }"), "{text}");
         assert!(text.contains("[[profiles.conduite.bindings]]"), "{text}");
         let c = d.creation().unwrap();
-        assert!(c.validate().iter().all(|i| !i.error), "{:?}\n{text}", c.validate());
+        assert!(
+            c.validate().iter().all(|i| !i.error),
+            "{:?}\n{text}",
+            c.validate()
+        );
         assert_eq!(c.resolved_bindings("conduite").unwrap().len(), 1);
 
-        d.set_channel_field("loco", "A", "invert", Some(true.into())).unwrap();
+        d.set_channel_field("loco", "A", "invert", Some(true.into()))
+            .unwrap();
         assert!(d.creation().unwrap().hubs["loco"].channels["A"].invert);
         assert_eq!(d.remove_bindings_with_input("conduite", "pad1:RB").unwrap(), 1);
         assert!(d.creation().unwrap().profiles.contains_key("conduite"));
@@ -245,8 +288,12 @@ mod tests {
 
     #[test]
     fn commentaires_preserves() {
-        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/train.toml")).unwrap();
-        let mut d = Doc { name: "train".into(), doc: text.parse().unwrap() };
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/train.toml"))
+            .unwrap();
+        let mut d = Doc {
+            name: "train".into(),
+            doc: text.parse().unwrap(),
+        };
         d.remove_binding("conduite", 0).unwrap();
         let out = d.doc.to_string();
         assert!(out.contains("# Lumières : A allume ou éteint"));

@@ -33,7 +33,9 @@ const AXIS_THRESHOLD: f32 = 0.6;
 impl Learner {
     /// `exclusive` : suspend le pilotage des moteurs pendant l'apprentissage.
     pub fn start(exclusive: bool) -> Result<Learner> {
-        Ok(Learner { bg: client::background(method::INPUT_WATCH, WatchInputs { exclusive })? })
+        Ok(Learner {
+            bg: client::background(method::INPUT_WATCH, WatchInputs { exclusive })?,
+        })
     }
 
     fn drain(&self) {
@@ -102,11 +104,15 @@ impl Learner {
         loop {
             println!("  {prompt}");
             if let Some(l) = self.wait(Duration::from_secs(20), only) {
-                println!("    → {} détecté{}", controls::label(&l.control), if l.controller.starts_with('_') {
-                    String::new()
-                } else {
-                    format!(" ({})", l.controller)
-                });
+                println!(
+                    "    → {} détecté{}",
+                    controls::label(&l.control),
+                    if l.controller.starts_with('_') {
+                        String::new()
+                    } else {
+                        format!(" ({})", l.controller)
+                    }
+                );
                 return Ok(l);
             }
             if !crate::ui::confirm("Rien détecté. Réessayer ?", true)? {

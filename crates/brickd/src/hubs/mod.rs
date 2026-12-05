@@ -8,6 +8,7 @@
 pub mod lwp3;
 
 use crate::bt::{self, Bt};
+use crate::input::{GamepadDev, InputMsg};
 use anyhow::{Context, Result, anyhow, bail};
 use bluer::gatt::WriteOp;
 use bluer::gatt::remote::{Characteristic, CharacteristicWriteRequest};
@@ -76,14 +77,21 @@ pub trait Protocol: Send + Sync {
     fn keepalive(&self) -> Option<Duration> {
         None
     }
-    /// Traite une notification ; met à jour l'état visible.
-    fn notification(&mut self, _data: &[u8], _status: &mut HubStatus) {}
+    /// Traite une notification ; met à jour l'état visible. Renvoie les
+    /// trames à envoyer en réponse (calibration…).
+    fn notification(&mut self, _data: &[u8], _status: &mut HubStatus) -> Vec<Vec<u8>> {
+        vec![]
+    }
+    /// Événements d'entrée produits (télécommandes) : (commande, valeur).
+    fn take_inputs(&mut self) -> Vec<(String, f32)> {
+        vec![]
+    }
 }
 
 /// Fabrique le protocole d'un modèle.
-pub fn protocol_for(kind: HubKind) -> Option<Box<dyn Protocol>> {
-    if kind.is_lwp3() {
-        return Some(Box::new(lwp3::Lwp3::new(kind)));
+pub fn protocol_for(spec: &HubSpec) -> Option<Box<dyn Protocol>> {
+    if spec.kind.is_lwp3() {
+        return Some(Box::new(lwp3::Lwp3::new(spec)));
     }
     None
 }
@@ -102,8 +110,15 @@ pub enum Command {
     Identify,
     Rename(String, oneshot::Sender<Result<()>>),
     SwitchOff(oneshot::Sender<Result<()>>),
-    Test { port: String, value: f32, duration: Duration },
-    Step { port: String, degrees: i32 },
+    Test {
+        port: String,
+        value: f32,
+        duration: Duration,
+    },
+    Step {
+        port: String,
+        degrees: i32,
+    },
     /// Tout arrêter et confirmer (arrêt du démon).
     StopAll(oneshot::Sender<()>),
 }
@@ -116,6 +131,8 @@ pub struct HubSpec {
     pub address: Address,
     pub led: Option<u8>,
     pub channels: BTreeMap<String, (ChannelKind, ChannelParams)>,
+    /// Appareils d'entrée (télécommande) : où envoyer les événements.
+    pub inputs: Option<mpsc::Sender<InputMsg>>,
 }
 
 /// Poignée sur la tâche d'un hub. La tâche s'arrête quand la poignée est détruite.
@@ -136,7 +153,7 @@ impl Drop for HubHandle {
 
 impl HubHandle {
     pub fn spawn(bt: Bt, spec: HubSpec) -> Result<HubHandle> {
-        let proto = protocol_for(spec.kind)
+        let proto = protocol_for(&spec)
             .ok_or_else(|| anyhow!("le pilote « {} » n'est pas encore disponible", spec.kind))?;
         let status = Arc::new(Mutex::new(HubStatus {
             name: spec.name.clone(),
@@ -159,9 +176,17 @@ impl HubHandle {
             targets: targets_rx,
             commands: commands_rx,
             connected: connected_tx,
+            announced: false,
         };
         let task = tokio::spawn(runner.run());
-        Ok(HubHandle { spec, status, targets, commands, connected, task })
+        Ok(HubHandle {
+            spec,
+            status,
+            targets,
+            commands,
+            connected,
+            task,
+        })
     }
 
     /// Nouvelles consignes (port → valeur).
@@ -187,7 +212,9 @@ impl HubHandle {
     /// Attend la connexion (au plus `timeout`).
     pub async fn wait_connected(&self, timeout: Duration) -> bool {
         let mut rx = self.connected.clone();
-        tokio::time::timeout(timeout, rx.wait_for(|c| *c)).await.is_ok_and(|r| r.is_ok())
+        tokio::time::timeout(timeout, rx.wait_for(|c| *c))
+            .await
+            .is_ok_and(|r| r.is_ok())
     }
 
     pub async fn command(&self, c: Command) -> Result<()> {
@@ -214,6 +241,8 @@ struct Runner {
     targets: watch::Receiver<BTreeMap<String, f32>>,
     commands: mpsc::Receiver<Command>,
     connected: watch::Sender<bool>,
+    /// La télécommande a été annoncée au gestionnaire d'entrées.
+    announced: bool,
 }
 
 struct Link {
@@ -224,7 +253,10 @@ struct Link {
 impl Link {
     async fn send(&self, frames: Vec<Vec<u8>>) -> Result<()> {
         for f in frames {
-            let req = CharacteristicWriteRequest { op_type: self.op, ..Default::default() };
+            let req = CharacteristicWriteRequest {
+                op_type: self.op,
+                ..Default::default()
+            };
             self.write.write_ext(&f, &req).await?;
         }
         Ok(())
@@ -236,6 +268,10 @@ enum Exit {
 }
 
 impl Runner {
+    fn input_path(&self) -> String {
+        format!("lwp3:{}", bt::fmt_addr(self.spec.address))
+    }
+
     fn set_state(&self, s: LinkState, err: Option<String>) {
         let mut st = self.status.lock().unwrap();
         st.state = s;
@@ -270,6 +306,15 @@ impl Runner {
                 }
             }
             let _ = self.connected.send(false);
+            if let Some(tx) = &self.spec.inputs {
+                if std::mem::take(&mut self.announced) {
+                    let _ = tx
+                        .send(InputMsg::Removed {
+                            path: self.input_path(),
+                        })
+                        .await;
+                }
+            }
             // Les commandes reçues pendant la déconnexion sont sans objet.
             while let Ok(c) = self.commands.try_recv() {
                 reject(c);
@@ -321,13 +366,18 @@ impl Runner {
         let mut tries = 0;
         let (write, notify) = loop {
             if dev.is_services_resolved().await.unwrap_or(false)
-                && let Some(found) = self.find_chars(&dev).await? {
-                    break found;
-                }
+                && let Some(found) = self.find_chars(&dev).await?
+            {
+                break found;
+            }
             tries += 1;
             if tries > 50 {
                 let _ = dev.disconnect().await;
-                bail!("service {} introuvable : est-ce bien un {} ?", self.proto.service(), self.spec.kind);
+                bail!(
+                    "service {} introuvable : est-ce bien un {} ?",
+                    self.proto.service(),
+                    self.spec.kind
+                );
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
@@ -338,18 +388,34 @@ impl Runner {
         };
         let mut notifications = notifications.map(Box::pin);
 
-        let link = Link { write, op: self.proto.write_op() };
+        let link = Link {
+            write,
+            op: self.proto.write_op(),
+        };
         link.send(self.proto.init(self.spec.led)).await?;
         tracing::info!(hub = %self.spec.name, "connecté ({})", self.spec.kind);
         self.set_state(LinkState::Connected, None);
         self.status.lock().unwrap().last_error = None;
         let _ = self.connected.send(true);
+        if let Some(tx) = &self.spec.inputs {
+            let dev = GamepadDev {
+                path: self.input_path(),
+                name: self.spec.kind.info().label.to_string(),
+                mac: Some(bt::fmt_addr(self.spec.address)),
+                vendor: brick_core::lwp3::MANUFACTURER_ID,
+                product: self.spec.kind.info().lwp3_system_type.unwrap_or(0) as u16,
+                usb: false,
+            };
+            let _ = tx.send(InputMsg::Added(dev)).await;
+            self.announced = true;
+        }
 
         let ports: Vec<PortInfo> = self.spec.kind.info().ports.to_vec();
         let mut sent: HashMap<String, f32> = HashMap::new();
         let mut overrides: HashMap<String, (f32, tokio::time::Instant)> = HashMap::new();
         self.targets.mark_changed();
-        let mut keepalive = tokio::time::interval(self.proto.keepalive().unwrap_or(Duration::from_secs(3600)));
+        let mut keepalive =
+            tokio::time::interval(self.proto.keepalive().unwrap_or(Duration::from_secs(3600)));
         let mut override_tick = tokio::time::interval(Duration::from_millis(100));
 
         loop {
@@ -361,8 +427,19 @@ impl Runner {
                 n = async { match notifications.as_mut() { Some(s) => s.next().await, None => futures::future::pending().await } } => {
                     match n {
                         Some(data) => {
-                            let mut st = self.status.lock().unwrap();
-                            self.proto.notification(&data, &mut st);
+                            let frames = {
+                                let mut st = self.status.lock().unwrap();
+                                self.proto.notification(&data, &mut st)
+                            };
+                            if !frames.is_empty() {
+                                link.send(frames).await?;
+                            }
+                            let inputs = self.proto.take_inputs();
+                            if let Some(tx) = &self.spec.inputs {
+                                for (control, value) in inputs {
+                                    let _ = tx.send(InputMsg::Event { path: self.input_path(), control, value }).await;
+                                }
+                            }
                         }
                         None => return Ok(Exit::Disconnected),
                     }

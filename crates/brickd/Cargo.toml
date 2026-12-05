@@ -21,3 +21,9 @@ futures = "0.3"
 sd-notify = "0.5"
 uuid = "1"
 libc = "0.2"
+# Activé par `vendored` : libdbus compilée depuis les sources (compilation
+# croisée pour Raspberry Pi sans bibliothèques de la cible).
+dbus = { version = "0.9", optional = true }
+
+[features]
+vendored = ["dbus/vendored"]

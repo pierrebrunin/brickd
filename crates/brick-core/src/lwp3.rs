@@ -96,7 +96,11 @@ pub fn brake(port: u8) -> Vec<u8> {
 
 /// Vitesse régulée (moteurs à encodeur), -100..100 %.
 pub fn start_speed(port: u8, speed: i8, max_power: u8) -> Vec<u8> {
-    output(port, 0x07, &[speed.clamp(-100, 100) as u8, max_power.min(100), 0x00])
+    output(
+        port,
+        0x07,
+        &[speed.clamp(-100, 100) as u8, max_power.min(100), 0x00],
+    )
 }
 
 /// Aller à une position absolue (degrés), moteurs à encodeur absolu.
@@ -270,22 +274,34 @@ mod tests {
 
     #[test]
     fn puissance_moteur() {
-        assert_eq!(start_power(0, 50), vec![0x08, 0x00, 0x81, 0x00, 0x10, 0x51, 0x00, 50]);
-        assert_eq!(start_power(1, -100), vec![0x08, 0x00, 0x81, 0x01, 0x10, 0x51, 0x00, 0x9C]);
+        assert_eq!(
+            start_power(0, 50),
+            vec![0x08, 0x00, 0x81, 0x00, 0x10, 0x51, 0x00, 50]
+        );
+        assert_eq!(
+            start_power(1, -100),
+            vec![0x08, 0x00, 0x81, 0x01, 0x10, 0x51, 0x00, 0x9C]
+        );
         assert_eq!(power_from_unit(0.5), 50);
         assert_eq!(power_from_unit(-2.0), -100);
     }
 
     #[test]
     fn led() {
-        assert_eq!(led_color(0x32, 3), vec![0x08, 0x00, 0x81, 0x32, 0x10, 0x51, 0x00, 0x03]);
+        assert_eq!(
+            led_color(0x32, 3),
+            vec![0x08, 0x00, 0x81, 0x32, 0x10, 0x51, 0x00, 0x03]
+        );
     }
 
     #[test]
     fn nom() {
         let f = set_advertising_name("loco");
         assert_eq!(f, vec![9, 0, 0x01, 0x01, 0x01, b'l', b'o', b'c', b'o']);
-        assert_eq!(set_advertising_name("un nom beaucoup trop long").len(), 5 + MAX_NAME_LEN);
+        assert_eq!(
+            set_advertising_name("un nom beaucoup trop long").len(),
+            5 + MAX_NAME_LEN
+        );
     }
 
     #[test]
@@ -299,19 +315,37 @@ mod tests {
     #[test]
     fn decodage_io() {
         // Moteur de train 88011 branché sur A.
-        let m = decode(&[0x0F, 0x00, 0x04, 0x00, 0x01, 0x02, 0x00, 0, 0, 0, 0x10, 0, 0, 0, 0x10]).unwrap();
+        let m = decode(&[
+            0x0F, 0x00, 0x04, 0x00, 0x01, 0x02, 0x00, 0, 0, 0, 0x10, 0, 0, 0, 0x10,
+        ])
+        .unwrap();
         assert_eq!(
             m,
-            Message::AttachedIo { port: 0, event: IoEvent::Attached { io_type: 0x0002 } }
+            Message::AttachedIo {
+                port: 0,
+                event: IoEvent::Attached { io_type: 0x0002 }
+            }
         );
         let m = decode(&[0x05, 0x00, 0x04, 0x01, 0x00]).unwrap();
-        assert_eq!(m, Message::AttachedIo { port: 1, event: IoEvent::Detached });
+        assert_eq!(
+            m,
+            Message::AttachedIo {
+                port: 1,
+                event: IoEvent::Detached
+            }
+        );
     }
 
     #[test]
     fn decodage_batterie() {
         let m = decode(&[0x06, 0x00, 0x01, 0x06, 0x06, 0x55]).unwrap();
-        assert_eq!(m, Message::HubProperty { property: prop::BATTERY_VOLTAGE, data: vec![0x55] });
+        assert_eq!(
+            m,
+            Message::HubProperty {
+                property: prop::BATTERY_VOLTAGE,
+                data: vec![0x55]
+            }
+        );
     }
 
     #[test]

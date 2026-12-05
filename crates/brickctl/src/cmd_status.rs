@@ -2,10 +2,10 @@
 
 use crate::client;
 use crate::ui;
+use crate::ui::Paint;
 use anyhow::Result;
 use brick_core::controls;
 use brick_core::ipc::{InputEvent, OutputsSnapshot, Status, WatchInputs, method};
-use crate::ui::Paint;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -59,18 +59,27 @@ pub fn status() -> Result<()> {
                 batt
             );
             for d in &h.devices {
-                println!("  {:<12} {}", "", ui::dim(format!("port {} : {}", d.port, d.label)));
+                println!(
+                    "  {:<12} {}",
+                    "",
+                    ui::dim(format!("port {} : {}", d.port, d.label))
+                );
             }
             if let Some(e) = &h.last_error
-                && h.state != brick_core::ipc::LinkState::Connected {
-                    println!("  {:<12} {}", "", ui::dim(format!("dernière erreur : {e}")));
-                }
+                && h.state != brick_core::ipc::LinkState::Connected
+            {
+                println!("  {:<12} {}", "", ui::dim(format!("dernière erreur : {e}")));
+            }
         }
     }
     if !s.controllers.is_empty() {
         ui::title("Manettes");
         for c in &s.controllers {
-            let state = if c.connected { "connectée".green().to_string() } else { "absente".yellow().to_string() };
+            let state = if c.connected {
+                "connectée".green().to_string()
+            } else {
+                "absente".yellow().to_string()
+            };
             println!(
                 "  {:<12} {:<28} {}  {}",
                 c.alias,
@@ -81,7 +90,13 @@ pub fn status() -> Result<()> {
         }
     }
     if !s.other_gamepads.is_empty() {
-        println!("  {}", ui::dim(format!("autres manettes connectées : {}", s.other_gamepads.join(", "))));
+        println!(
+            "  {}",
+            ui::dim(format!(
+                "autres manettes connectées : {}",
+                s.other_gamepads.join(", ")
+            ))
+        );
     }
     if !s.sequences.is_empty() {
         println!("Séquences en cours : {}", s.sequences.join(", "));
@@ -133,7 +148,11 @@ pub fn monitor() -> Result<()> {
             "brickd — création {}  profil {}{}\n\n",
             status.creation.clone().unwrap_or_else(|| "-".into()).bold(),
             profile.clone().unwrap_or_else(|| "-".into()).bold(),
-            if paused { "  (suspendu)".yellow().to_string() } else { String::new() }
+            if paused {
+                "  (suspendu)".yellow().to_string()
+            } else {
+                String::new()
+            }
         ));
         out.push_str(&"Hubs\n".bold().to_string());
         for h in &status.hubs {

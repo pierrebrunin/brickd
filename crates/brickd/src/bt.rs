@@ -40,10 +40,11 @@ impl Drop for DiscoveryGuard {
         let mut d = self.bt.discovery.lock().unwrap();
         d.users = d.users.saturating_sub(1);
         if d.users == 0
-            && let Some(t) = d.task.take() {
-                t.abort();
-                tracing::debug!("découverte Bluetooth arrêtée");
-            }
+            && let Some(t) = d.task.take()
+        {
+            t.abort();
+            tracing::debug!("découverte Bluetooth arrêtée");
+        }
     }
 }
 
@@ -144,21 +145,37 @@ pub async fn classify_hub(dev: &Device) -> Option<Classified> {
     let name = dev.name().await.ok().flatten().unwrap_or_default();
 
     if uuids.contains(&LWP3_BOOTLOADER_SERVICE) {
-        return Some(Classified { kind: None, bootloader: true });
+        return Some(Classified {
+            kind: None,
+            bootloader: true,
+        });
     }
     if let Some(data) = mdata.get(&lwp3::MANUFACTURER_ID)
         && let Some(adv) = lwp3::parse_manufacturer_data(data)
-            && let Some(kind) = HubKind::from_lwp3_system_type(adv.system_type) {
-                return Some(Classified { kind: Some(kind), bootloader: false });
-            }
+        && let Some(kind) = HubKind::from_lwp3_system_type(adv.system_type)
+    {
+        return Some(Classified {
+            kind: Some(kind),
+            bootloader: false,
+        });
+    }
     if uuids.contains(&LWP3_SERVICE) {
-        return Some(Classified { kind: None, bootloader: false });
+        return Some(Classified {
+            kind: None,
+            bootloader: false,
+        });
     }
     if let Some(kind) = crate::hubs::classify_other(&uuids, &mdata, &name) {
-        return Some(Classified { kind: Some(kind), bootloader: false });
+        return Some(Classified {
+            kind: Some(kind),
+            bootloader: false,
+        });
     }
     if uuids.contains(&PYBRICKS_SERVICE) {
-        return Some(Classified { kind: Some(HubKind::Pybricks), bootloader: false });
+        return Some(Classified {
+            kind: Some(HubKind::Pybricks),
+            bootloader: false,
+        });
     }
     None
 }
@@ -174,8 +191,10 @@ pub async fn is_gamepad(dev: &Device) -> bool {
     }
     // Classe BR/EDR : périphérique (0x05) / manette (sous-classe 0x02).
     if let Ok(Some(class)) = dev.class().await
-        && (class >> 8) & 0x1F == 0x05 && (class >> 2) & 0x0F == 0x02 {
-            return true;
-        }
+        && (class >> 8) & 0x1F == 0x05
+        && (class >> 2) & 0x0F == 0x02
+    {
+        return true;
+    }
     false
 }

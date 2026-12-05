@@ -54,7 +54,11 @@ struct Out {
 
 impl Out {
     async fn event<T: Serialize>(&self, v: &T) -> bool {
-        let r = Reply { id: self.id, event: serde_json::to_value(v).ok(), ..Default::default() };
+        let r = Reply {
+            id: self.id,
+            event: serde_json::to_value(v).ok(),
+            ..Default::default()
+        };
         self.tx.send(r).await.is_ok()
     }
     async fn closed(&self) {
@@ -80,20 +84,37 @@ async fn client(d: Arc<Daemon>, s: UnixStream) {
         let req: Request = match serde_json::from_str(&line) {
             Ok(r) => r,
             Err(e) => {
-                let _ = tx.send(Reply { id: 0, error: Some(format!("requête illisible : {e}")), ..Default::default() }).await;
+                let _ = tx
+                    .send(Reply {
+                        id: 0,
+                        error: Some(format!("requête illisible : {e}")),
+                        ..Default::default()
+                    })
+                    .await;
                 continue;
             }
         };
-        let out = Out { id: req.id, tx: tx.clone() };
+        let out = Out {
+            id: req.id,
+            tx: tx.clone(),
+        };
         let d = d.clone();
         tasks.push(tokio::spawn(async move {
             let id = req.id;
             let m = req.method.clone();
             let rep = match dispatch(d, req, out.clone()).await {
-                Ok(v) => Reply { id, result: Some(v), ..Default::default() },
+                Ok(v) => Reply {
+                    id,
+                    result: Some(v),
+                    ..Default::default()
+                },
                 Err(e) => {
                     tracing::debug!("{m} : {e:#}");
-                    Reply { id, error: Some(format!("{e:#}")), ..Default::default() }
+                    Reply {
+                        id,
+                        error: Some(format!("{e:#}")),
+                        ..Default::default()
+                    }
                 }
             };
             let _ = out.tx.send(rep).await;
@@ -232,7 +253,11 @@ async fn dispatch(d: Arc<Daemon>, req: Request, out: Out) -> Result<Value> {
             let r: ipc::RumbleParams = params(p)?;
             let path = resolve_device(&d, &r.controller)
                 .ok_or_else(|| anyhow!("manette « {} » non connectée", r.controller))?;
-            if !d.inputs.rumble(&path, Duration::from_millis(r.duration_ms.min(3000))).await {
+            if !d
+                .inputs
+                .rumble(&path, Duration::from_millis(r.duration_ms.min(3000)))
+                .await
+            {
                 bail!("vibration impossible");
             }
             ok()
@@ -282,11 +307,18 @@ async fn dispatch(d: Arc<Daemon>, req: Request, out: Out) -> Result<Value> {
 
 fn creation_save(d: &Arc<Daemon>, s: ipc::SaveCreation) -> Result<Value> {
     if !config::valid_name(&s.name) {
-        bail!("nom de création invalide : « {} » (lettres, chiffres, - et _)", s.name);
+        bail!(
+            "nom de création invalide : « {} » (lettres, chiffres, - et _)",
+            s.name
+        );
     }
     let c = config::parse_creation(&s.toml).map_err(|e| anyhow!("TOML invalide : {e}"))?;
     if c.name != s.name {
-        bail!("le champ `name` ({}) ne correspond pas au fichier ({})", c.name, s.name);
+        bail!(
+            "le champ `name` ({}) ne correspond pas au fichier ({})",
+            c.name,
+            s.name
+        );
     }
     let issues = c.validate();
     if let Some(e) = issues.iter().find(|i| i.error) {
@@ -326,7 +358,14 @@ async fn probe(d: &Arc<Daemon>, address: &str, kind: Option<HubKind>) -> Result<
     let kind = match kind {
         Some(k) => k,
         None => {
-            let known = d.core.lock().unwrap().hubs.values().find(|h| h.spec.address == addr).map(|h| h.spec.kind);
+            let known = d
+                .core
+                .lock()
+                .unwrap()
+                .hubs
+                .values()
+                .find(|h| h.spec.address == addr)
+                .map(|h| h.spec.kind);
             match known {
                 Some(k) => k,
                 None => kind_of(d, addr).await?,
@@ -335,7 +374,10 @@ async fn probe(d: &Arc<Daemon>, address: &str, kind: Option<HubKind>) -> Result<
     };
     let h = d.probe(addr, kind)?;
     if !h.wait_connected(Duration::from_secs(20)).await {
-        let err = h.status().last_error.unwrap_or_else(|| "hub introuvable (allumé ? à portée ?)".into());
+        let err = h
+            .status()
+            .last_error
+            .unwrap_or_else(|| "hub introuvable (allumé ? à portée ?)".into());
         bail!("connexion au hub impossible : {err}");
     }
     Ok(h)
@@ -361,7 +403,10 @@ async fn hub_scan(d: &Arc<Daemon>, p: ipc::ScanParams, out: Out) -> Result<Value
     let mut seen = d.bt.seen();
     let known: HashMap<Address, String> = {
         let core = d.core.lock().unwrap();
-        core.hubs.iter().map(|(n, h)| (h.spec.address, n.clone())).collect()
+        core.hubs
+            .iter()
+            .map(|(n, h)| (h.spec.address, n.clone()))
+            .collect()
     };
     let mut last: HashMap<Address, (Instant, Option<i16>)> = HashMap::new();
 
@@ -389,12 +434,13 @@ async fn hub_scan(d: &Arc<Daemon>, p: ipc::ScanParams, out: Out) -> Result<Value
     for addr in d.bt.adapter.device_addresses().await.unwrap_or_default() {
         if let Ok(dev) = d.bt.device(addr)
             && (dev.is_connected().await.unwrap_or(false) || dev.rssi().await.ok().flatten().is_some())
-                && let Some(h) = report(addr).await {
-                    last.insert(addr, (Instant::now(), h.rssi));
-                    if !out.event(&h).await {
-                        return ok();
-                    }
-                }
+            && let Some(h) = report(addr).await
+        {
+            last.insert(addr, (Instant::now(), h.rssi));
+            if !out.event(&h).await {
+                return ok();
+            }
+        }
     }
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
@@ -428,7 +474,12 @@ async fn gamepad_from_bluez(d: &Daemon, addr: Address) -> Option<GamepadInfo> {
     }
     let ma = dev.modalias().await.ok().flatten();
     Some(GamepadInfo {
-        name: dev.name().await.ok().flatten().unwrap_or_else(|| "manette".into()),
+        name: dev
+            .name()
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "manette".into()),
         mac: Some(bt::fmt_addr(addr)),
         paired: dev.is_paired().await.unwrap_or(false),
         trusted: dev.is_trusted().await.unwrap_or(false),
@@ -445,22 +496,56 @@ pub async fn controller_list(d: &Arc<Daemon>) -> Vec<GamepadInfo> {
     let mut list: Vec<GamepadInfo> = vec![];
     let aliases: HashMap<String, String> = {
         let core = d.core.lock().unwrap();
-        core.devices.iter().map(|(p, (_, a))| (p.clone(), a.clone())).collect()
+        core.devices
+            .iter()
+            .map(|(p, (_, a))| (p.clone(), a.clone()))
+            .collect()
     };
-    let creation = d.core.lock().unwrap().engine.as_ref().map(|e| e.creation().clone());
+    let creation = d
+        .core
+        .lock()
+        .unwrap()
+        .engine
+        .as_ref()
+        .map(|e| e.creation().clone());
     // Manettes appairées dans BlueZ (même éteintes).
     for addr in d.bt.adapter.device_addresses().await.unwrap_or_default() {
         if let Some(mut g) = gamepad_from_bluez(d, addr).await
-            && g.paired {
-                if let Some(c) = &creation {
-                    g.alias = c
-                        .controllers
-                        .iter()
-                        .find(|(_, cc)| cc.mac.as_deref().is_some_and(|m| Some(m.to_uppercase()) == g.mac))
-                        .map(|(a, _)| a.clone());
-                }
-                list.push(g);
+            && g.paired
+        {
+            if let Some(c) = &creation {
+                g.alias = c
+                    .controllers
+                    .iter()
+                    .find(|(_, cc)| cc.mac.as_deref().is_some_and(|m| Some(m.to_uppercase()) == g.mac))
+                    .map(|(a, _)| a.clone());
             }
+            list.push(g);
+        }
+    }
+    // Télécommandes LEGO déclarées dans la création.
+    if let Some(c) = &creation {
+        for (alias, cc) in &c.controllers {
+            if cc.kind != brick_core::config::ControllerType::LegoRemote {
+                continue;
+            }
+            let Some(mac) = cc.mac.as_ref().map(|m| m.to_uppercase()) else {
+                continue;
+            };
+            let path = format!("lwp3:{mac}");
+            list.push(GamepadInfo {
+                name: "Télécommande LEGO Powered Up (88010)".into(),
+                mac: Some(mac),
+                paired: false,
+                trusted: false,
+                connected: aliases.contains_key(&path),
+                path: aliases.contains_key(&path).then_some(path),
+                vendor: Some(brick_core::lwp3::MANUFACTURER_ID),
+                product: Some(0x42),
+                usb: false,
+                alias: Some(alias.clone()),
+            });
+        }
     }
     // Manettes présentes dans /dev/input.
     for dev in d.inputs.list() {
@@ -503,7 +588,11 @@ async fn controller_scan(d: &Arc<Daemon>, out: Out) -> Result<Value> {
                 if sent.get(&addr).is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
                     continue;
                 }
-                if let Some(g) = gamepad_from_bluez(d, addr).await {
+                let g = match gamepad_from_bluez(d, addr).await {
+                    Some(g) => Some(g),
+                    None => lego_remote(d, addr).await,
+                };
+                if let Some(g) = g {
                     sent.insert(addr, Instant::now());
                     if !out.event(&g).await { break }
                 }
@@ -513,11 +602,38 @@ async fn controller_scan(d: &Arc<Daemon>, out: Out) -> Result<Value> {
     ok()
 }
 
+/// Télécommande LEGO 88010 allumée (elle n'est pas appairée : brickd s'y
+/// connecte directement).
+async fn lego_remote(d: &Daemon, addr: Address) -> Option<GamepadInfo> {
+    let dev = d.bt.device(addr).ok()?;
+    let c = bt::classify_hub(&dev).await?;
+    if c.kind != Some(HubKind::LegoRemote) {
+        return None;
+    }
+    Some(GamepadInfo {
+        name: "Télécommande LEGO Powered Up (88010)".into(),
+        mac: Some(bt::fmt_addr(addr)),
+        paired: false,
+        trusted: false,
+        connected: dev.is_connected().await.unwrap_or(false),
+        path: None,
+        vendor: Some(brick_core::lwp3::MANUFACTURER_ID),
+        product: Some(0x42),
+        usb: false,
+        alias: None,
+    })
+}
+
 /// Attend qu'une manette apparaisse dans /dev/input.
 async fn wait_evdev(d: &Arc<Daemon>, mac: &str, timeout: Duration) -> Option<String> {
     let end = Instant::now() + timeout;
     while Instant::now() < end {
-        if let Some(dev) = d.inputs.list().into_iter().find(|g| g.mac.as_deref() == Some(mac)) {
+        if let Some(dev) = d
+            .inputs
+            .list()
+            .into_iter()
+            .find(|g| g.mac.as_deref() == Some(mac))
+        {
             return Some(dev.path);
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -569,7 +685,9 @@ async fn controller_pair(d: &Arc<Daemon>, m: ipc::Mac) -> Result<Value> {
             .context("délai d'appairage dépassé")?
             .context("appairage refusé")?;
     }
-    dev.set_trusted(true).await.context("impossible de marquer la manette de confiance")?;
+    dev.set_trusted(true)
+        .await
+        .context("impossible de marquer la manette de confiance")?;
     if !dev.is_connected().await.unwrap_or(false) {
         tokio::time::timeout(Duration::from_secs(15), dev.connect())
             .await

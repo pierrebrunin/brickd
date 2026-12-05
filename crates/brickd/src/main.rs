@@ -19,10 +19,11 @@ fn init_logging(level: &str) {
     let registry = tracing_subscriber::registry().with(filter);
     // Sous systemd, on écrit directement dans le journal.
     if stderr_is_journal()
-        && let Ok(j) = tracing_journald::layer() {
-            registry.with(j.with_syslog_identifier("brickd".into())).init();
-            return;
-        }
+        && let Ok(j) = tracing_journald::layer()
+    {
+        registry.with(j.with_syslog_identifier("brickd".into())).init();
+        return;
+    }
     registry.with(fmt::layer().with_target(false)).init();
 }
 
@@ -30,9 +31,15 @@ fn init_logging(level: &str) {
 /// JOURNAL_STREAM est hérité d'un terminal lancé par systemd).
 fn stderr_is_journal() -> bool {
     use std::os::unix::fs::MetadataExt;
-    let Some(v) = std::env::var_os("JOURNAL_STREAM") else { return false };
-    let Some((dev, ino)) = v.to_str().and_then(|s| s.split_once(':')) else { return false };
-    let Ok(meta) = std::fs::metadata("/proc/self/fd/2") else { return false };
+    let Some(v) = std::env::var_os("JOURNAL_STREAM") else {
+        return false;
+    };
+    let Some((dev, ino)) = v.to_str().and_then(|s| s.split_once(':')) else {
+        return false;
+    };
+    let Ok(meta) = std::fs::metadata("/proc/self/fd/2") else {
+        return false;
+    };
     dev.parse::<u64>() == Ok(meta.dev()) && ino.parse::<u64>() == Ok(meta.ino())
 }
 
@@ -70,7 +77,10 @@ async fn main() -> Result<()> {
     // Agent d'appairage « sans saisie » : suffisant pour les manettes.
     let _agent = match bt
         .session
-        .register_agent(bluer::agent::Agent { request_default: false, ..Default::default() })
+        .register_agent(bluer::agent::Agent {
+            request_default: false,
+            ..Default::default()
+        })
         .await
     {
         Ok(h) => Some(h),
@@ -81,8 +91,8 @@ async fn main() -> Result<()> {
     };
 
     let (input_tx, input_rx) = tokio::sync::mpsc::channel(1024);
-    let inputs = input::Inputs::start(input_tx);
-    let d = Arc::new(daemon::Daemon::new(bt, inputs, settings));
+    let inputs = input::Inputs::start(input_tx.clone());
+    let d = Arc::new(daemon::Daemon::new(bt, inputs, settings, input_tx));
 
     let state = config::load_state();
     d.load(state.active_creation.clone());
