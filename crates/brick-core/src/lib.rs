@@ -14,6 +14,8 @@ pub mod catalog;
 pub mod config;
 pub mod controls;
 pub mod engine;
+#[cfg(any(test, feature = "testing"))]
+pub mod gamepads;
 pub mod ipc;
 pub mod lwp3;
 

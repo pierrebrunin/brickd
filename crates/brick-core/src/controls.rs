@@ -113,6 +113,7 @@ pub mod code {
     pub const BTN_TR: u16 = 0x137;
     pub const BTN_TL2: u16 = 0x138;
     pub const BTN_TR2: u16 = 0x139;
+    pub const BTN_Z: u16 = 0x135;
     pub const BTN_SELECT: u16 = 0x13a;
     pub const BTN_START: u16 = 0x13b;
     pub const BTN_MODE: u16 = 0x13c;
@@ -258,6 +259,10 @@ impl Layout {
                 keys.insert(c, n.to_string());
             }
         }
+        // Nintendo (hid-nintendo) : le bouton Capture arrive en BTN_Z.
+        if d.vendor == 0x057e && d.has_key(BTN_Z) {
+            keys.insert(BTN_Z, "Share".into());
+        }
 
         let range = |a: u16| d.abs.iter().find(|(c, _)| *c == a).map(|(_, r)| *r);
         let mut axes: HashMap<u16, (AxisRole, AbsRange)> = HashMap::new();
@@ -393,7 +398,11 @@ fn normalize_centered(value: i32, r: &AbsRange) -> f32 {
     let span = (r.max as f32 - r.min as f32).max(1.0);
     let center = (r.max as f32 + r.min as f32) / 2.0;
     let off = value as f32 - center;
-    if off.abs() <= r.flat as f32 {
+    // Zone morte : celle du pilote, au moins 2 % de la course (certains
+    // pilotes n'en déclarent pas, et le centre d'une plage paire tombe
+    // entre deux valeurs).
+    let flat = (r.flat as f32).max(span / 2.0 * 0.02);
+    if off.abs() <= flat {
         return 0.0;
     }
     (off / (span / 2.0)).clamp(-1.0, 1.0)
