@@ -1,0 +1,601 @@
+//! Socket de contrôle (JSON par ligne) utilisée par `brickctl`.
+
+use crate::bt;
+use crate::daemon::Daemon;
+use crate::hubs::Command;
+use anyhow::{Context, Result, anyhow, bail};
+use bluer::Address;
+use brick_core::catalog::HubKind;
+use brick_core::config;
+use brick_core::ipc::{self, GamepadInfo, Reply, Request, ScannedHub, method};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::{mpsc, oneshot};
+
+pub fn bind(path: &Path) -> Result<UnixListener> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("création de {}", dir.display()))?;
+    }
+    let _ = std::fs::remove_file(path);
+    let l = UnixListener::bind(path).with_context(|| format!("écoute sur {}", path.display()))?;
+    // Accès réservé au propriétaire et au groupe (groupe `brickd` en service).
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660))?;
+    Ok(l)
+}
+
+pub async fn serve(d: Arc<Daemon>, l: UnixListener) {
+    loop {
+        match l.accept().await {
+            Ok((s, _)) => {
+                tokio::spawn(client(d.clone(), s));
+            }
+            Err(e) => {
+                tracing::warn!("socket de contrôle : {e}");
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+    }
+}
+
+/// Canal de sortie d'une requête : événements de flux puis réponse finale.
+#[derive(Clone)]
+struct Out {
+    id: u64,
+    tx: mpsc::Sender<Reply>,
+}
+
+impl Out {
+    async fn event<T: Serialize>(&self, v: &T) -> bool {
+        let r = Reply { id: self.id, event: serde_json::to_value(v).ok(), ..Default::default() };
+        self.tx.send(r).await.is_ok()
+    }
+    async fn closed(&self) {
+        self.tx.closed().await
+    }
+}
+
+async fn client(d: Arc<Daemon>, s: UnixStream) {
+    let (r, mut w) = s.into_split();
+    let (tx, mut rx) = mpsc::channel::<Reply>(256);
+    let writer = tokio::spawn(async move {
+        while let Some(rep) = rx.recv().await {
+            let mut line = serde_json::to_vec(&rep).unwrap_or_default();
+            line.push(b'\n');
+            if w.write_all(&line).await.is_err() {
+                break;
+            }
+        }
+    });
+    let mut lines = BufReader::new(r).lines();
+    let mut tasks = vec![];
+    while let Ok(Some(line)) = lines.next_line().await {
+        let req: Request = match serde_json::from_str(&line) {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = tx.send(Reply { id: 0, error: Some(format!("requête illisible : {e}")), ..Default::default() }).await;
+                continue;
+            }
+        };
+        let out = Out { id: req.id, tx: tx.clone() };
+        let d = d.clone();
+        tasks.push(tokio::spawn(async move {
+            let id = req.id;
+            let m = req.method.clone();
+            let rep = match dispatch(d, req, out.clone()).await {
+                Ok(v) => Reply { id, result: Some(v), ..Default::default() },
+                Err(e) => {
+                    tracing::debug!("{m} : {e:#}");
+                    Reply { id, error: Some(format!("{e:#}")), ..Default::default() }
+                }
+            };
+            let _ = out.tx.send(rep).await;
+        }));
+    }
+    // Client parti : on arrête ses flux en cours.
+    for t in tasks {
+        t.abort();
+    }
+    drop(tx);
+    let _ = writer.await;
+}
+
+fn params<T: DeserializeOwned>(v: Value) -> Result<T> {
+    serde_json::from_value(v).map_err(|e| anyhow!("paramètres invalides : {e}"))
+}
+
+fn ok() -> Result<Value> {
+    Ok(Value::Null)
+}
+
+fn json<T: Serialize>(v: T) -> Result<Value> {
+    Ok(serde_json::to_value(v)?)
+}
+
+/// Remet le pilotage en route quand un client exclusif se termine.
+struct PauseGuard(Arc<Daemon>);
+
+impl Drop for PauseGuard {
+    fn drop(&mut self) {
+        let mut c = self.0.core.lock().unwrap();
+        c.pause = c.pause.saturating_sub(1);
+        if c.pause == 0 {
+            tracing::info!("pilotage repris");
+        }
+    }
+}
+
+async fn dispatch(d: Arc<Daemon>, req: Request, out: Out) -> Result<Value> {
+    let p = req.params;
+    match req.method.as_str() {
+        method::STATUS => json(d.status()),
+        method::RELOAD => {
+            d.reload();
+            json(d.status())
+        }
+        method::CREATION_USE => {
+            let u: ipc::UseCreation = params(p)?;
+            d.use_creation(u.name)?;
+            json(d.status())
+        }
+        method::CREATION_SAVE => creation_save(&d, params(p)?),
+        method::CREATION_DELETE => {
+            let n: ipc::Named = params(p)?;
+            if !config::valid_name(&n.name) {
+                bail!("nom invalide");
+            }
+            let active = d.core.lock().unwrap().creation.clone();
+            if active.as_deref() == Some(n.name.as_str()) {
+                d.use_creation(None)?;
+            }
+            std::fs::remove_file(config::paths::creation_file(&n.name))
+                .with_context(|| format!("suppression de la création « {} »", n.name))?;
+            ok()
+        }
+        method::PROFILE_USE => {
+            let n: ipc::Named = params(p)?;
+            d.set_profile(&n.name)?;
+            ok()
+        }
+        method::STOP_ALL => {
+            d.stop_all();
+            ok()
+        }
+        method::HUB_SCAN => hub_scan(&d, params(p)?, out).await,
+        method::HUB_IDENTIFY => hub_identify(&d, params(p)?).await,
+        method::HUB_RENAME => {
+            let r: ipc::HubRename = params(p)?;
+            let h = probe(&d, &r.address, None).await?;
+            let (tx, rx) = oneshot::channel();
+            h.command(Command::Rename(r.name, tx)).await?;
+            rx.await??;
+            ok()
+        }
+        method::HUB_OFF => {
+            let t: ipc::HubTarget = params(p)?;
+            let h = probe(&d, &t.address, t.kind).await?;
+            let (tx, rx) = oneshot::channel();
+            h.command(Command::SwitchOff(tx)).await?;
+            rx.await??;
+            d.release_probe(bt::parse_addr(&t.address)?);
+            ok()
+        }
+        method::HUB_RELEASE => {
+            let t: ipc::HubTarget = params(p)?;
+            d.release_probe(bt::parse_addr(&t.address)?);
+            ok()
+        }
+        method::HUB_TEST => {
+            let t: ipc::HubTest = params(p)?;
+            let h = probe(&d, &t.address, None).await?;
+            if h.spec.kind.port(&t.port).is_none() {
+                bail!("le port {} n'existe pas sur un {}", t.port, h.spec.kind);
+            }
+            h.command(Command::Test {
+                port: t.port,
+                value: (t.value / 100.0).clamp(-1.0, 1.0),
+                duration: Duration::from_millis(t.duration_ms.min(10_000)),
+            })
+            .await?;
+            ok()
+        }
+        method::HUB_FIRMWARE_FLASH => bail!("mise à jour du firmware : pas encore disponible"),
+        method::CONTROLLER_LIST => json(controller_list(&d).await),
+        method::CONTROLLER_SCAN => controller_scan(&d, out).await,
+        method::CONTROLLER_PAIR => controller_pair(&d, params(p)?).await,
+        method::CONTROLLER_CONNECT => controller_connect(&d, params(p)?).await,
+        method::CONTROLLER_FORGET => {
+            let m: ipc::Mac = params(p)?;
+            d.bt.adapter.remove_device(bt::parse_addr(&m.mac)?).await?;
+            ok()
+        }
+        method::CONTROLLER_RUMBLE => {
+            let r: ipc::RumbleParams = params(p)?;
+            let path = resolve_device(&d, &r.controller)
+                .ok_or_else(|| anyhow!("manette « {} » non connectée", r.controller))?;
+            if !d.inputs.rumble(&path, Duration::from_millis(r.duration_ms.min(3000))).await {
+                bail!("vibration impossible");
+            }
+            ok()
+        }
+        method::INPUT_WATCH => {
+            let w: ipc::WatchInputs = params(p).unwrap_or_default();
+            let _guard = if w.exclusive {
+                d.core.lock().unwrap().pause += 1;
+                tracing::info!("pilotage suspendu (assistant en cours)");
+                Some(PauseGuard(d.clone()))
+            } else {
+                None
+            };
+            let mut rx = d.input_events.subscribe();
+            loop {
+                tokio::select! {
+                    ev = rx.recv() => match ev {
+                        Ok(ev) => if !out.event(&ev).await { break },
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(_) => break,
+                    },
+                    _ = out.closed() => break,
+                }
+            }
+            ok()
+        }
+        method::OUTPUT_WATCH => {
+            let mut rx = d.outputs.subscribe();
+            loop {
+                tokio::select! {
+                    r = rx.changed() => {
+                        if r.is_err() { break }
+                        let snap = rx.borrow_and_update().clone();
+                        if !out.event(&snap).await { break }
+                        // Au plus 10 rafraîchissements par seconde.
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    _ = out.closed() => break,
+                }
+            }
+            ok()
+        }
+        method::DEBUG_ADVERTS => debug_adverts(&d, out).await,
+        m => bail!("méthode inconnue : {m}"),
+    }
+}
+
+fn creation_save(d: &Arc<Daemon>, s: ipc::SaveCreation) -> Result<Value> {
+    if !config::valid_name(&s.name) {
+        bail!("nom de création invalide : « {} » (lettres, chiffres, - et _)", s.name);
+    }
+    let c = config::parse_creation(&s.toml).map_err(|e| anyhow!("TOML invalide : {e}"))?;
+    if c.name != s.name {
+        bail!("le champ `name` ({}) ne correspond pas au fichier ({})", c.name, s.name);
+    }
+    let issues = c.validate();
+    if let Some(e) = issues.iter().find(|i| i.error) {
+        bail!("{}", e.message);
+    }
+    config::write_atomic(&config::paths::creation_file(&s.name), &s.toml)
+        .context("écriture de la création")?;
+    let active = d.core.lock().unwrap().creation.clone();
+    if s.reload && active.as_deref() == Some(s.name.as_str()) {
+        d.reload();
+    }
+    json(issues)
+}
+
+/// Résout une manette : alias, adresse Bluetooth ou chemin.
+fn resolve_device(d: &Daemon, who: &str) -> Option<String> {
+    let core = d.core.lock().unwrap();
+    core.devices
+        .iter()
+        .find(|(p, (dev, a))| {
+            *p == who || a == who || dev.mac.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(who))
+        })
+        .map(|(p, _)| p.clone())
+}
+
+async fn kind_of(d: &Daemon, addr: Address) -> Result<HubKind> {
+    let dev = d.bt.device(addr)?;
+    match bt::classify_hub(&dev).await {
+        Some(bt::Classified { kind: Some(k), .. }) => Ok(k),
+        Some(bt::Classified { bootloader: true, .. }) => bail!("ce hub est en mode mise à jour du firmware"),
+        _ => bail!("type de hub inconnu pour {addr} : relancer un scan avec le hub allumé"),
+    }
+}
+
+async fn probe(d: &Arc<Daemon>, address: &str, kind: Option<HubKind>) -> Result<Arc<crate::hubs::HubHandle>> {
+    let addr = bt::parse_addr(address)?;
+    let kind = match kind {
+        Some(k) => k,
+        None => {
+            let known = d.core.lock().unwrap().hubs.values().find(|h| h.spec.address == addr).map(|h| h.spec.kind);
+            match known {
+                Some(k) => k,
+                None => kind_of(d, addr).await?,
+            }
+        }
+    };
+    let h = d.probe(addr, kind)?;
+    if !h.wait_connected(Duration::from_secs(20)).await {
+        let err = h.status().last_error.unwrap_or_else(|| "hub introuvable (allumé ? à portée ?)".into());
+        bail!("connexion au hub impossible : {err}");
+    }
+    Ok(h)
+}
+
+async fn hub_identify(d: &Arc<Daemon>, t: ipc::HubTarget) -> Result<Value> {
+    let h = probe(d, &t.address, t.kind).await?;
+    h.command(Command::Identify).await?;
+    // Laisse le temps au hub de décrire ses ports.
+    for _ in 0..20 {
+        if !h.status().devices.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    json(h.status())
+}
+
+async fn hub_scan(d: &Arc<Daemon>, p: ipc::ScanParams, out: Out) -> Result<Value> {
+    let secs = if p.seconds == 0 { 15 } else { p.seconds.min(120) };
+    let _guard = d.bt.discover();
+    let mut seen = d.bt.seen();
+    let known: HashMap<Address, String> = {
+        let core = d.core.lock().unwrap();
+        core.hubs.iter().map(|(n, h)| (h.spec.address, n.clone())).collect()
+    };
+    let mut last: HashMap<Address, (Instant, Option<i16>)> = HashMap::new();
+
+    let report = |addr: Address| {
+        let d = d.clone();
+        let known = known.get(&addr).cloned();
+        async move {
+            let dev = d.bt.device(addr).ok()?;
+            let c = bt::classify_hub(&dev).await?;
+            let rssi = dev.rssi().await.ok().flatten();
+            let name = dev.name().await.ok().flatten();
+            Some(ScannedHub {
+                address: bt::fmt_addr(addr),
+                name,
+                kind: c.kind,
+                support: c.kind.map(|k| k.info().support),
+                rssi,
+                bootloader: c.bootloader,
+                known_as: known,
+            })
+        }
+    };
+
+    // Hubs déjà connectés (ils n'émettent plus d'annonces).
+    for addr in d.bt.adapter.device_addresses().await.unwrap_or_default() {
+        if let Ok(dev) = d.bt.device(addr) {
+            if (dev.is_connected().await.unwrap_or(false) || dev.rssi().await.ok().flatten().is_some())
+                && let Some(h) = report(addr).await {
+                    last.insert(addr, (Instant::now(), h.rssi));
+                    if !out.event(&h).await {
+                        return ok();
+                    }
+                }
+        }
+    }
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => break,
+            _ = out.closed() => break,
+            a = seen.recv() => {
+                let Ok(addr) = a else { continue };
+                if let Some((t, _)) = last.get(&addr)
+                    && t.elapsed() < Duration::from_secs(1) {
+                        continue;
+                    }
+                if let Some(h) = report(addr).await {
+                    let changed = last.get(&addr).map(|(_, r)| *r != h.rssi).unwrap_or(true);
+                    last.insert(addr, (Instant::now(), h.rssi));
+                    if changed && !out.event(&h).await {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    ok()
+}
+
+async fn gamepad_from_bluez(d: &Daemon, addr: Address) -> Option<GamepadInfo> {
+    let dev = d.bt.device(addr).ok()?;
+    if !bt::is_gamepad(&dev).await {
+        return None;
+    }
+    let ma = dev.modalias().await.ok().flatten();
+    Some(GamepadInfo {
+        name: dev.name().await.ok().flatten().unwrap_or_else(|| "manette".into()),
+        mac: Some(bt::fmt_addr(addr)),
+        paired: dev.is_paired().await.unwrap_or(false),
+        trusted: dev.is_trusted().await.unwrap_or(false),
+        connected: dev.is_connected().await.unwrap_or(false),
+        path: None,
+        vendor: ma.as_ref().map(|m| m.vendor as u16),
+        product: ma.as_ref().map(|m| m.product as u16),
+        usb: false,
+        alias: None,
+    })
+}
+
+pub async fn controller_list(d: &Arc<Daemon>) -> Vec<GamepadInfo> {
+    let mut list: Vec<GamepadInfo> = vec![];
+    let aliases: HashMap<String, String> = {
+        let core = d.core.lock().unwrap();
+        core.devices.iter().map(|(p, (_, a))| (p.clone(), a.clone())).collect()
+    };
+    let creation = d.core.lock().unwrap().engine.as_ref().map(|e| e.creation().clone());
+    // Manettes appairées dans BlueZ (même éteintes).
+    for addr in d.bt.adapter.device_addresses().await.unwrap_or_default() {
+        if let Some(mut g) = gamepad_from_bluez(d, addr).await
+            && g.paired {
+                if let Some(c) = &creation {
+                    g.alias = c
+                        .controllers
+                        .iter()
+                        .find(|(_, cc)| cc.mac.as_deref().is_some_and(|m| Some(m.to_uppercase()) == g.mac))
+                        .map(|(a, _)| a.clone());
+                }
+                list.push(g);
+            }
+    }
+    // Manettes présentes dans /dev/input.
+    for dev in d.inputs.list() {
+        let alias = aliases.get(&dev.path).filter(|a| !a.starts_with('_')).cloned();
+        if let Some(g) = list.iter_mut().find(|g| g.mac.is_some() && g.mac == dev.mac) {
+            if g.path.is_none() {
+                g.path = Some(dev.path.clone());
+            }
+            g.connected = true;
+            g.alias = g.alias.clone().or(alias);
+            continue;
+        }
+        list.push(GamepadInfo {
+            name: dev.name.clone(),
+            mac: dev.mac.clone(),
+            paired: false,
+            trusted: false,
+            connected: true,
+            path: Some(dev.path.clone()),
+            vendor: Some(dev.vendor),
+            product: Some(dev.product),
+            usb: dev.usb,
+            alias,
+        });
+    }
+    list
+}
+
+async fn controller_scan(d: &Arc<Daemon>, out: Out) -> Result<Value> {
+    let _guard = d.bt.discover();
+    let mut seen = d.bt.seen();
+    let mut sent: HashMap<Address, Instant> = HashMap::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => break,
+            _ = out.closed() => break,
+            a = seen.recv() => {
+                let Ok(addr) = a else { continue };
+                if sent.get(&addr).is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+                    continue;
+                }
+                if let Some(g) = gamepad_from_bluez(d, addr).await {
+                    sent.insert(addr, Instant::now());
+                    if !out.event(&g).await { break }
+                }
+            }
+        }
+    }
+    ok()
+}
+
+/// Attend qu'une manette apparaisse dans /dev/input.
+async fn wait_evdev(d: &Arc<Daemon>, mac: &str, timeout: Duration) -> Option<String> {
+    let end = Instant::now() + timeout;
+    while Instant::now() < end {
+        if let Some(dev) = d.inputs.list().into_iter().find(|g| g.mac.as_deref() == Some(mac)) {
+            return Some(dev.path);
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    None
+}
+
+async fn controller_connect(d: &Arc<Daemon>, m: ipc::Mac) -> Result<Value> {
+    let addr = bt::parse_addr(&m.mac)?;
+    let mac = bt::fmt_addr(addr);
+    let timeout = Duration::from_secs(m.timeout_s.unwrap_or(30).clamp(5, 120));
+    let dev = d.bt.device(addr)?;
+    if !dev.is_paired().await.unwrap_or(false) {
+        bail!("la manette {mac} n'est pas appairée à ce PC");
+    }
+    if wait_evdev(d, &mac, Duration::from_millis(10)).await.is_none() {
+        // La manette se reconnecte seule à l'allumage (elle est de confiance).
+        // On tente aussi une connexion active, utile pour certaines manettes.
+        let _guard = d.bt.discover();
+        let end = Instant::now() + timeout;
+        loop {
+            if wait_evdev(d, &mac, Duration::from_millis(1500)).await.is_some() {
+                break;
+            }
+            if Instant::now() >= end {
+                bail!(
+                    "la manette {mac} ne se connecte pas. Elle a peut-être été appairée \
+                     à un autre appareil depuis : il faut refaire l'appairage"
+                );
+            }
+            if !dev.is_connected().await.unwrap_or(false) {
+                let _ = tokio::time::timeout(Duration::from_secs(5), dev.connect()).await;
+            }
+        }
+    }
+    let list = controller_list(d).await;
+    json(list.into_iter().find(|g| g.mac.as_deref() == Some(mac.as_str())))
+}
+
+async fn controller_pair(d: &Arc<Daemon>, m: ipc::Mac) -> Result<Value> {
+    let addr = bt::parse_addr(&m.mac)?;
+    let mac = bt::fmt_addr(addr);
+    let dev = d.bt.device(addr)?;
+    let _guard = d.bt.discover();
+    if !dev.is_paired().await.unwrap_or(false) {
+        tracing::info!("appairage de {mac}");
+        tokio::time::timeout(Duration::from_secs(30), dev.pair())
+            .await
+            .context("délai d'appairage dépassé")?
+            .context("appairage refusé")?;
+    }
+    dev.set_trusted(true).await.context("impossible de marquer la manette de confiance")?;
+    if !dev.is_connected().await.unwrap_or(false) {
+        tokio::time::timeout(Duration::from_secs(15), dev.connect())
+            .await
+            .context("délai de connexion dépassé")?
+            .context("connexion refusée")?;
+    }
+    if wait_evdev(d, &mac, Duration::from_secs(15)).await.is_none() {
+        bail!("la manette est connectée mais n'apparaît pas dans /dev/input (pilote du noyau ?)");
+    }
+    let list = controller_list(d).await;
+    json(list.into_iter().find(|g| g.mac.as_deref() == Some(mac.as_str())))
+}
+
+async fn debug_adverts(d: &Arc<Daemon>, out: Out) -> Result<Value> {
+    let _guard = d.bt.discover();
+    let mut seen = d.bt.seen();
+    loop {
+        tokio::select! {
+            _ = out.closed() => break,
+            a = seen.recv() => {
+                let Ok(addr) = a else { continue };
+                let Ok(dev) = d.bt.device(addr) else { continue };
+                let name = dev.name().await.ok().flatten().unwrap_or_default();
+                let rssi = dev.rssi().await.ok().flatten();
+                let mdata = dev.manufacturer_data().await.ok().flatten().unwrap_or_default();
+                let uuids = dev.uuids().await.ok().flatten().unwrap_or_default();
+                let mut line = format!("{} rssi={:?} nom={name:?}", bt::fmt_addr(addr), rssi);
+                for (id, data) in mdata {
+                    let hex: Vec<String> = data.iter().map(|b| format!("{b:02x}")).collect();
+                    line.push_str(&format!(" fabricant[{id:#06x}]={}", hex.join("")));
+                }
+                for u in uuids {
+                    line.push_str(&format!(" service={u}"));
+                }
+                if !out.event(&line).await { break }
+            }
+        }
+    }
+    ok()
+}

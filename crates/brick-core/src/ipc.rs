@@ -47,7 +47,7 @@ pub mod method {
     pub const PROFILE_USE: &str = "profile.use";
     /// Flux de [`super::ScannedHub`]. Paramètres : [`super::ScanParams`].
     pub const HUB_SCAN: &str = "hub.scan";
-    /// [`super::HubTarget`] → [`super::HubProbe`] : se connecte, fait clignoter la LED,
+    /// [`super::HubTarget`] → [`super::HubStatus`] : se connecte, fait clignoter la LED,
     /// liste les appareils branchés.
     pub const HUB_IDENTIFY: &str = "hub.identify";
     /// [`super::HubRename`] : change le nom annoncé par le hub.

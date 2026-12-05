@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/brick-core"]
+members = ["crates/brick-core", "crates/brickd"]
 
 [workspace.package]
 version = "0.1.0"
