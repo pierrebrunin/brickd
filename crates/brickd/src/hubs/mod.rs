@@ -13,6 +13,7 @@ pub mod transport;
 
 use crate::bt::{self, Bt};
 use crate::input::{GamepadDev, InputMsg};
+use crate::sync::LockExt;
 use anyhow::{Result, anyhow};
 use bluer::Address;
 use bluer::gatt::WriteOp;
@@ -223,7 +224,7 @@ impl HubHandle {
     }
 
     pub fn status(&self) -> HubStatus {
-        self.status.lock().unwrap().clone()
+        self.status.locked().clone()
     }
 
     pub fn is_connected(&self) -> bool {
@@ -299,7 +300,7 @@ impl Runner {
     }
 
     fn set_state(&self, s: LinkState, err: Option<String>) {
-        let mut st = self.status.lock().unwrap();
+        let mut st = self.status.locked();
         st.state = s;
         if err.is_some() {
             st.last_error = err;
@@ -382,7 +383,7 @@ impl Runner {
             tokio::select! {
                 r = self.transport.wait_present() => {
                     if let Some(rssi) = r? {
-                        self.status.lock().unwrap().rssi = Some(rssi);
+                        self.status.locked().rssi = Some(rssi);
                     }
                     return Ok(true);
                 }
@@ -417,7 +418,7 @@ impl Runner {
         send_all(&*link, self.proto.stop_all(&ports)).await?;
         tracing::info!(hub = %self.spec.name, "{}", trf!("connecté ({})", "connected ({})", self.spec.kind));
         self.set_state(LinkState::Connected, None);
-        self.status.lock().unwrap().last_error = None;
+        self.status.locked().last_error = None;
         let _ = self.connected.send(true);
         if let Some(tx) = &self.spec.inputs {
             let dev = GamepadDev {
@@ -453,7 +454,7 @@ impl Runner {
                 ev = events.next_event() => match ev {
                     ConnEvent::Notification(data) => {
                         let frames = {
-                            let mut st = self.status.lock().unwrap();
+                            let mut st = self.status.locked();
                             self.proto.notification(&data, &mut st)
                         };
                         if !frames.is_empty() {
@@ -466,7 +467,7 @@ impl Runner {
                             }
                         }
                     }
-                    ConnEvent::Rssi(r) => self.status.lock().unwrap().rssi = Some(r),
+                    ConnEvent::Rssi(r) => self.status.locked().rssi = Some(r),
                     ConnEvent::Closed => return Ok(Exit::Disconnected),
                 },
                 c = self.commands.recv() => {

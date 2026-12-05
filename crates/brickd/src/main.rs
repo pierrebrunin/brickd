@@ -10,7 +10,9 @@ mod daemon;
 mod firmware;
 mod hubs;
 mod input;
+mod links;
 mod server;
+mod sync;
 
 use anyhow::Result;
 use brick_core::config;

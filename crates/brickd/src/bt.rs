@@ -1,6 +1,7 @@
 //! Accès à BlueZ : adaptateur, découverte partagée, classification des appareils.
 
 use crate::hubs::registry::{self, Advert};
+use crate::sync::LockExt;
 use anyhow::{Context, Result};
 use bluer::{Adapter, AdapterEvent, Address, Device, DiscoveryFilter, DiscoveryTransport, Session};
 use brick_core::catalog::HubKind;
@@ -37,7 +38,7 @@ pub struct DiscoveryGuard {
 
 impl Drop for DiscoveryGuard {
     fn drop(&mut self) {
-        let mut d = self.bt.discovery.lock().unwrap();
+        let mut d = self.bt.discovery.locked();
         d.users = d.users.saturating_sub(1);
         if d.users == 0
             && let Some(t) = d.task.take()
@@ -97,7 +98,7 @@ impl Bt {
 
     /// Démarre (ou partage) la découverte BLE.
     pub fn discover(&self) -> DiscoveryGuard {
-        let mut d = self.discovery.lock().unwrap();
+        let mut d = self.discovery.locked();
         d.users += 1;
         if d.task.as_ref().is_none_or(|t| t.is_finished()) {
             let adapter = self.adapter.clone();

@@ -244,6 +244,7 @@ pub mod sim {
     //! volonté et on relit les trames reçues.
 
     use super::*;
+    use crate::sync::LockExt;
     use std::sync::{Arc, Mutex};
     use tokio::sync::{mpsc, watch};
 
@@ -273,16 +274,16 @@ pub mod sim {
     impl Sim {
         /// Trames reçues par le hub depuis le début.
         pub fn frames(&self) -> Vec<Vec<u8>> {
-            self.state.lock().unwrap().frames.clone()
+            self.state.locked().frames.clone()
         }
         pub fn clear(&self) {
-            self.state.lock().unwrap().frames.clear();
+            self.state.locked().frames.clear();
         }
         pub fn connects(&self) -> usize {
-            self.state.lock().unwrap().connects
+            self.state.locked().connects
         }
         pub fn disconnects(&self) -> usize {
-            self.state.lock().unwrap().disconnects
+            self.state.locked().disconnects
         }
         /// Le hub s'éteint ou sort de portée (`false`), ou revient.
         pub fn set_present(&self, p: bool) {
@@ -293,14 +294,14 @@ pub mod sim {
         }
         /// La liaison tombe.
         pub fn drop_link(&self) {
-            if let Some(l) = self.state.lock().unwrap().link.take() {
+            if let Some(l) = self.state.locked().link.take() {
                 let _ = l.send(ConnEvent::Closed);
             }
         }
         /// Le hub envoie une notification.
         #[allow(dead_code)]
         pub fn notify(&self, data: &[u8]) {
-            if let Some(l) = &self.state.lock().unwrap().link {
+            if let Some(l) = &self.state.locked().link {
                 let _ = l.send(ConnEvent::Notification(data.to_vec()));
             }
         }
@@ -321,7 +322,7 @@ pub mod sim {
                     bail!("hub absent");
                 }
                 let (tx, rx) = mpsc::unbounded_channel();
-                let mut st = self.state.lock().unwrap();
+                let mut st = self.state.locked();
                 st.link = Some(tx);
                 st.connects += 1;
                 Ok(Connection {
@@ -341,7 +342,7 @@ pub mod sim {
     impl ConnTx for SimTx {
         fn send<'a>(&'a self, frame: &'a [u8]) -> BoxFuture<'a, Result<()>> {
             Box::pin(async move {
-                let mut st = self.state.lock().unwrap();
+                let mut st = self.state.locked();
                 if st.link.is_none() {
                     bail!("Not connected");
                 }
@@ -352,7 +353,7 @@ pub mod sim {
 
         fn disconnect(&self) -> BoxFuture<'_, ()> {
             Box::pin(async move {
-                let mut st = self.state.lock().unwrap();
+                let mut st = self.state.locked();
                 st.disconnects += 1;
                 st.link = None;
             })

@@ -1,6 +1,7 @@
 //! Manettes vues par le noyau (/dev/input/event*) : détection à chaud,
 //! lecture des événements, traduction en noms normalisés, vibration.
 
+use crate::sync::LockExt;
 use brick_core::controls::{AbsRange, DeviceDesc, Layout};
 use evdev::{Device, EventSummary, FFEffectData, FFEffectKind, FFReplay, FFTrigger};
 use std::collections::{HashMap, HashSet};
@@ -109,7 +110,7 @@ impl Inputs {
                 ignored.retain(|p| present.contains(p));
                 for p in &present {
                     let key = p.to_string_lossy().to_string();
-                    if ignored.contains(p) || me.devices.lock().unwrap().contains_key(&key) {
+                    if ignored.contains(p) || me.devices.locked().contains_key(&key) {
                         continue;
                     }
                     match me.open(p, tx.clone(), keyboards) {
@@ -180,7 +181,7 @@ impl Inputs {
         tokio::spawn(async move {
             let _ = tx.send(InputMsg::Added(info)).await;
             read_loop(stream, layout, &key, &tx, cmd_rx).await;
-            devices.lock().unwrap().remove(&key);
+            devices.locked().remove(&key);
             tracing::info!("{}", trf!("manette retirée : {key}", "controller removed: {key}"));
             let _ = tx.send(InputMsg::Removed { path: key }).await;
         });
@@ -201,7 +202,7 @@ impl Inputs {
 
     /// Fait vibrer un périphérique (chemin /dev/input).
     pub async fn rumble(&self, path: &str, d: Duration) -> bool {
-        let tx = self.devices.lock().unwrap().get(path).map(|(_, tx)| tx.clone());
+        let tx = self.devices.locked().get(path).map(|(_, tx)| tx.clone());
         match tx {
             Some(tx) => tx.send(DevCmd::Rumble(d)).await.is_ok(),
             None => false,

@@ -3,6 +3,7 @@
 use crate::bt;
 use crate::daemon::Daemon;
 use crate::hubs::Command;
+use crate::sync::LockExt;
 use anyhow::{Context, Result, anyhow, bail};
 use bluer::Address;
 use brick_core::catalog::HubKind;
@@ -151,7 +152,7 @@ struct PauseGuard(Arc<Daemon>);
 
 impl Drop for PauseGuard {
     fn drop(&mut self) {
-        let mut c = self.0.core.lock().unwrap();
+        let mut c = self.0.core.locked();
         c.ctl.pause = c.ctl.pause.saturating_sub(1);
         if c.ctl.pause == 0 {
             tracing::info!("{}", tr!("pilotage repris", "control resumed"));
@@ -178,7 +179,7 @@ async fn dispatch(d: Arc<Daemon>, req: Request, out: Out) -> Result<Value> {
             if !config::valid_name(&n.name) {
                 bail!("{}", tr!("nom invalide", "invalid name"));
             }
-            let active = d.core.lock().unwrap().creation.clone();
+            let active = d.core.locked().creation.clone();
             if active.as_deref() == Some(n.name.as_str()) {
                 d.use_creation(None)?;
             }
@@ -202,7 +203,7 @@ async fn dispatch(d: Arc<Daemon>, req: Request, out: Out) -> Result<Value> {
             ok()
         }
         method::SEQUENCE_STOP => {
-            let mut core = d.core.lock().unwrap();
+            let mut core = d.core.locked();
             if let Some(e) = core.ctl.engine.as_mut() {
                 e.stop_sequences(None);
             }
@@ -331,7 +332,7 @@ async fn dispatch(d: Arc<Daemon>, req: Request, out: Out) -> Result<Value> {
         method::INPUT_WATCH => {
             let w: ipc::WatchInputs = params(p).unwrap_or_default();
             let _guard = if w.exclusive {
-                d.core.lock().unwrap().ctl.pause += 1;
+                d.core.locked().ctl.pause += 1;
                 tracing::info!(
                     "{}",
                     tr!(
@@ -407,7 +408,7 @@ fn creation_save(d: &Arc<Daemon>, s: ipc::SaveCreation) -> Result<Value> {
     }
     config::write_atomic(&config::paths::creation_file(&s.name), &s.toml)
         .context(tr!("écriture de la création", "writing the creation"))?;
-    let active = d.core.lock().unwrap().creation.clone();
+    let active = d.core.locked().creation.clone();
     if s.reload && active.as_deref() == Some(s.name.as_str()) {
         d.reload();
     }
@@ -416,7 +417,7 @@ fn creation_save(d: &Arc<Daemon>, s: ipc::SaveCreation) -> Result<Value> {
 
 /// Résout une manette : alias, adresse Bluetooth ou chemin.
 fn resolve_device(d: &Daemon, who: &str) -> Option<String> {
-    let core = d.core.lock().unwrap();
+    let core = d.core.locked();
     core.ctl
         .devices
         .iter()
@@ -456,6 +457,7 @@ async fn probe(d: &Arc<Daemon>, address: &str, kind: Option<HubKind>) -> Result<
                 .core
                 .lock()
                 .unwrap()
+                .links
                 .hubs
                 .values()
                 .find(|h| h.spec.address == addr)
@@ -505,8 +507,9 @@ async fn hub_scan(d: &Arc<Daemon>, p: ipc::ScanParams, out: Out) -> Result<Value
     let _guard = d.bt.discover();
     let mut seen = d.bt.seen();
     let known: HashMap<Address, String> = {
-        let core = d.core.lock().unwrap();
-        core.hubs
+        let core = d.core.locked();
+        core.links
+            .hubs
             .iter()
             .map(|(n, h)| (h.spec.address, n.clone()))
             .collect()
@@ -604,7 +607,7 @@ async fn gamepad_from_bluez(d: &Daemon, addr: Address) -> Option<GamepadInfo> {
 pub async fn controller_list(d: &Arc<Daemon>) -> Vec<GamepadInfo> {
     let mut list: Vec<GamepadInfo> = vec![];
     let aliases: HashMap<String, String> = {
-        let core = d.core.lock().unwrap();
+        let core = d.core.locked();
         core.ctl
             .devices
             .iter()

@@ -1,16 +1,17 @@
 //! État central du démon : création active, moteur de mapping, hubs, manettes.
 
-use crate::bt::{self, Bt};
+use crate::bt::Bt;
 use crate::control::Control;
-use crate::hubs::{ChannelParams, Command, HubHandle, HubSpec};
+use crate::hubs::{Command, HubHandle};
 use crate::input::{InputMsg, Inputs};
+use crate::links::{Links, Spawner};
+use crate::sync::LockExt;
 use anyhow::{Result, anyhow};
 use bluer::Address;
-use brick_core::catalog::{HubKind, led_color_index};
-use brick_core::config::{self, ControllerType, Issue, Settings};
+use brick_core::catalog::HubKind;
+use brick_core::config::{self, Issue, Settings};
 use brick_core::engine::{Effect, Engine};
 use brick_core::ipc::{self, ControllerStatus, OutputsSnapshot, Status};
-use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, watch};
@@ -26,72 +27,20 @@ pub struct Daemon {
     pub input_tx: mpsc::Sender<InputMsg>,
 }
 
-#[derive(Default)]
 pub struct Core {
     pub creation: Option<String>,
     pub creation_error: Option<String>,
     pub issues: Vec<Issue>,
-    pub hubs: BTreeMap<String, Arc<HubHandle>>,
-    /// Télécommandes LEGO (alias → connexion).
-    pub remotes: BTreeMap<String, Arc<HubHandle>>,
-    /// Connexions ouvertes par les assistants (hubs hors création).
-    pub probes: HashMap<Address, (Arc<HubHandle>, Instant)>,
+    /// Hubs, télécommandes et connexions des assistants.
+    pub links: Links,
     /// Pilotage (moteur de mapping, manettes, pause).
     pub ctl: Control,
 }
 
-pub fn hub_spec(name: &str, h: &config::HubConfig) -> Result<HubSpec> {
-    let address = bt::parse_addr(h.address.as_deref().ok_or_else(|| {
-        anyhow!(
-            "{}",
-            trf!(
-                "hub « {name} » : adresse manquante",
-                "hub “{name}”: address missing"
-            )
-        )
-    })?)?;
-    let channels = h
-        .channels
-        .iter()
-        .map(|(p, c)| {
-            (
-                p.to_uppercase(),
-                (
-                    c.kind,
-                    ChannelParams {
-                        max_angle: c.max_angle.unwrap_or(90),
-                        center: c.center.unwrap_or(0),
-                    },
-                ),
-            )
-        })
-        .collect();
-    Ok(HubSpec {
-        name: name.to_string(),
-        kind: h.kind,
-        address,
-        led: h.led.as_deref().and_then(led_color_index),
-        channels,
-        inputs: None,
-    })
-}
-
-fn same_spec(a: &HubSpec, b: &HubSpec) -> bool {
-    a.name == b.name
-        && a.kind == b.kind
-        && a.address == b.address
-        && a.led == b.led
-        && a.channels.len() == b.channels.len()
-        && a.channels
-            .iter()
-            .zip(&b.channels)
-            .all(|((pa, (ka, ca)), (pb, (kb, cb)))| {
-                pa == pb && ka == kb && ca.max_angle == cb.max_angle && ca.center == cb.center
-            })
-}
-
 impl Daemon {
     pub fn new(bt: Bt, inputs: Inputs, settings: Settings, input_tx: mpsc::Sender<InputMsg>) -> Daemon {
+        let b = bt.clone();
+        let spawner: Spawner = Arc::new(move |spec| HubHandle::spawn(b.clone(), spec));
         let (input_events, _) = broadcast::channel(512);
         let (outputs, _) = watch::channel(OutputsSnapshot {
             profile: None,
@@ -103,7 +52,13 @@ impl Daemon {
             bt,
             inputs,
             settings: Mutex::new(settings),
-            core: Mutex::new(Core::default()),
+            core: Mutex::new(Core {
+                creation: None,
+                creation_error: None,
+                issues: vec![],
+                links: Links::new(spawner),
+                ctl: Control::default(),
+            }),
             input_events,
             outputs,
             input_tx,
@@ -113,19 +68,18 @@ impl Daemon {
     /// Charge (ou recharge) une création. `None` : plus de création active.
     pub fn load(&self, name: Option<String>) {
         if let Ok(s) = config::load_settings() {
-            *self.settings.lock().unwrap() = s;
+            *self.settings.locked() = s;
         }
-        let settings = self.settings.lock().unwrap().clone();
+        let settings = self.settings.locked().clone();
         let state = config::load_state();
-        let mut core = self.core.lock().unwrap();
+        let mut core = self.core.locked();
         core.creation = name.clone();
         core.creation_error = None;
         core.issues.clear();
 
         let Some(name) = name else {
             core.ctl.set_engine(None);
-            core.hubs.clear();
-            core.remotes.clear();
+            core.links.clear();
             tracing::info!("{}", tr!("aucune création active", "no active creation"));
             return;
         };
@@ -135,8 +89,7 @@ impl Daemon {
                 tracing::error!("{e}");
                 core.creation_error = Some(e.to_string());
                 core.ctl.set_engine(None);
-                core.hubs.clear();
-                core.remotes.clear();
+                core.links.clear();
                 return;
             }
         };
@@ -153,80 +106,14 @@ impl Daemon {
             core.creation_error = Some(errors.join(" ; "));
             core.issues = issues;
             core.ctl.set_engine(None);
-            core.hubs.clear();
-            core.remotes.clear();
+            core.links.clear();
             return;
         }
         core.issues = issues;
 
-        // Hubs : on garde les connexions dont la configuration n'a pas changé.
-        let mut hubs = BTreeMap::new();
-        for (hname, h) in &creation.hubs {
-            let spec = match hub_spec(hname, h) {
-                Ok(s) => s,
-                Err(e) => {
-                    core.issues.push(Issue {
-                        error: true,
-                        message: format!("{e:#}"),
-                    });
-                    continue;
-                }
-            };
-            if let Some(old) = core.hubs.get(hname)
-                && same_spec(&old.spec, &spec)
-            {
-                hubs.insert(hname.clone(), old.clone());
-                continue;
-            }
-            // Un assistant a peut-être déjà une connexion vers ce hub.
-            core.probes.remove(&spec.address);
-            match HubHandle::spawn(self.bt.clone(), spec) {
-                Ok(hh) => {
-                    hubs.insert(hname.clone(), Arc::new(hh));
-                }
-                Err(e) => core.issues.push(Issue {
-                    error: true,
-                    message: trf!("hub « {hname} » : {e:#}", "hub “{hname}”: {e:#}"),
-                }),
-            }
-        }
-        core.hubs = hubs;
-
-        // Télécommandes LEGO 88010.
-        let mut remotes = BTreeMap::new();
-        for (alias, cc) in &creation.controllers {
-            if cc.kind != ControllerType::LegoRemote {
-                continue;
-            }
-            let Some(addr) = cc.mac.as_deref().and_then(|m| bt::parse_addr(m).ok()) else {
-                continue;
-            };
-            if let Some(old) = core.remotes.get(alias)
-                && old.spec.address == addr
-            {
-                remotes.insert(alias.clone(), old.clone());
-                continue;
-            }
-            core.probes.remove(&addr);
-            let spec = HubSpec {
-                name: alias.clone(),
-                kind: HubKind::LegoRemote,
-                address: addr,
-                led: None,
-                channels: Default::default(),
-                inputs: Some(self.input_tx.clone()),
-            };
-            match HubHandle::spawn(self.bt.clone(), spec) {
-                Ok(h) => {
-                    remotes.insert(alias.clone(), Arc::new(h));
-                }
-                Err(e) => core.issues.push(Issue {
-                    error: true,
-                    message: trf!("télécommande « {alias} » : {e:#}", "remote “{alias}”: {e:#}"),
-                }),
-            }
-        }
-        core.remotes = remotes;
+        // Hubs et télécommandes : les connexions inchangées sont gardées.
+        let issues = core.links.sync(&creation, &self.input_tx);
+        core.issues.extend(issues);
 
         let profile = state.active_profiles.get(&name).map(String::as_str);
         let engine = Engine::new(creation, settings.emergency_stop.as_ref(), profile);
@@ -260,12 +147,12 @@ impl Daemon {
     }
 
     pub fn reload(&self) {
-        let name = self.core.lock().unwrap().creation.clone();
+        let name = self.core.locked().creation.clone();
         self.load(name);
     }
 
     pub fn status(&self) -> Status {
-        let core = self.core.lock().unwrap();
+        let core = self.core.locked();
         let mut controllers = vec![];
         let mut other = vec![];
         if let Some(e) = &core.ctl.engine {
@@ -306,7 +193,7 @@ impl Daemon {
                 .map(|e| e.creation().profiles.keys().cloned().collect())
                 .unwrap_or_default(),
             paused: core.ctl.paused(),
-            hubs: core.hubs.values().map(|h| h.status()).collect(),
+            hubs: core.links.hubs.values().map(|h| h.status()).collect(),
             controllers,
             other_gamepads: other,
             issues: core.issues.clone(),
@@ -321,7 +208,7 @@ impl Daemon {
 
     pub fn set_profile(self: &Arc<Self>, name: &str) -> Result<()> {
         let fx = {
-            let mut core = self.core.lock().unwrap();
+            let mut core = self.core.locked();
             let e = core
                 .ctl
                 .engine
@@ -341,7 +228,7 @@ impl Daemon {
 
     pub fn run_sequence(self: &Arc<Self>, name: &str) -> Result<()> {
         let fx = {
-            let mut core = self.core.lock().unwrap();
+            let mut core = self.core.locked();
             let e = core
                 .ctl
                 .engine
@@ -362,7 +249,7 @@ impl Daemon {
     }
 
     pub fn stop_all(&self) {
-        let mut core = self.core.lock().unwrap();
+        let mut core = self.core.locked();
         if let Some(e) = core.ctl.engine.as_mut() {
             e.stop_all();
         }
@@ -371,32 +258,11 @@ impl Daemon {
     /// Connexion de travail vers un hub (assistants). Réutilise celle de la
     /// création active si le hub en fait partie.
     pub fn probe(&self, address: Address, kind: HubKind) -> Result<Arc<HubHandle>> {
-        let mut core = self.core.lock().unwrap();
-        if let Some(h) = core.hubs.values().find(|h| h.spec.address == address) {
-            return Ok(h.clone());
-        }
-        if let Some(h) = core.remotes.values().find(|h| h.spec.address == address) {
-            return Ok(h.clone());
-        }
-        if let Some((h, used)) = core.probes.get_mut(&address) {
-            *used = Instant::now();
-            return Ok(h.clone());
-        }
-        let spec = HubSpec {
-            name: format!("assistant-{}", bt::fmt_addr(address)),
-            kind,
-            address,
-            led: None,
-            channels: Default::default(),
-            inputs: None,
-        };
-        let h = Arc::new(HubHandle::spawn(self.bt.clone(), spec)?);
-        core.probes.insert(address, (h.clone(), Instant::now()));
-        Ok(h)
+        self.core.locked().links.probe(address, kind)
     }
 
     pub fn release_probe(&self, address: Address) {
-        self.core.lock().unwrap().probes.remove(&address);
+        self.core.locked().links.release_probe(address);
     }
 
     fn effects(self: &Arc<Self>, fx: Vec<Effect>) {
@@ -404,7 +270,7 @@ impl Daemon {
             match f {
                 Effect::ProfileChanged(p) => {
                     tracing::info!("{}", trf!("profil « {p} »", "profile “{p}”"));
-                    let creation = self.core.lock().unwrap().creation.clone();
+                    let creation = self.core.locked().creation.clone();
                     if let Some(c) = creation {
                         let mut st = config::load_state();
                         st.active_profiles.insert(c, p);
@@ -425,7 +291,7 @@ impl Daemon {
                     tracing::info!("{}", trf!("séquence « {s} » terminée", "sequence “{s}” finished"))
                 }
                 Effect::StepperMove { channel, degrees } => {
-                    let hub = self.core.lock().unwrap().hubs.get(&channel.hub).cloned();
+                    let hub = self.core.locked().links.hubs.get(&channel.hub).cloned();
                     if let Some(h) = hub {
                         tokio::spawn(async move {
                             let _ = h
@@ -443,7 +309,7 @@ impl Daemon {
 
     /// Vibration des manettes de la création (si activée).
     pub fn rumble_all(self: &Arc<Self>, d: Duration) {
-        if !self.settings.lock().unwrap().rumble {
+        if !self.settings.locked().rumble {
             return;
         }
         let paths: Vec<String> = self
@@ -469,7 +335,7 @@ impl Daemon {
         match msg {
             InputMsg::Added(dev) => {
                 let (name, path) = (dev.name.clone(), dev.path.clone());
-                let alias = self.core.lock().unwrap().ctl.device_added(dev);
+                let alias = self.core.locked().ctl.device_added(dev);
                 tracing::info!(
                     "{}",
                     trf!(
@@ -479,7 +345,7 @@ impl Daemon {
                 );
             }
             InputMsg::Event { path, control, value } => {
-                let Some(i) = self.core.lock().unwrap().ctl.input(&path, &control, value, now) else {
+                let Some(i) = self.core.locked().ctl.input(&path, &control, value, now) else {
                     return;
                 };
                 let _ = self.input_events.send(ipc::InputEvent {
@@ -491,7 +357,7 @@ impl Daemon {
                 self.effects(i.effects);
             }
             InputMsg::Removed { path } => {
-                if let Some((alias, name)) = self.core.lock().unwrap().ctl.device_removed(&path) {
+                if let Some((alias, name)) = self.core.locked().ctl.device_removed(&path) {
                     tracing::warn!(
                         "{}",
                         trf!(
@@ -507,9 +373,9 @@ impl Daemon {
     fn tick(self: &Arc<Self>) {
         let now = Instant::now();
         let t = {
-            let mut core = self.core.lock().unwrap();
+            let mut core = self.core.locked();
             let core = &mut *core;
-            let t = core.ctl.tick(now, &core.hubs);
+            let t = core.ctl.tick(now, &core.links.hubs);
             for n in &t.lost_hubs {
                 tracing::warn!(
                     "{}",
@@ -519,8 +385,7 @@ impl Daemon {
                     )
                 );
             }
-            core.probes
-                .retain(|_, (_, used)| used.elapsed() < Duration::from_secs(120));
+            core.links.expire_probes();
             if self.outputs.receiver_count() > 0 {
                 self.outputs.send_replace(OutputsSnapshot {
                     profile: core
@@ -543,7 +408,7 @@ impl Daemon {
 
     /// Boucle principale : entrées + cycle de sortie.
     pub async fn run(self: Arc<Self>, mut input_rx: mpsc::Receiver<InputMsg>) {
-        let hz = self.settings.lock().unwrap().tick_hz.clamp(5, 200);
+        let hz = self.settings.locked().tick_hz.clamp(5, 200);
         let mut tick = tokio::time::interval(Duration::from_secs_f64(1.0 / hz as f64));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let watchdog = watchdog_interval();
@@ -569,13 +434,9 @@ impl Daemon {
     /// Arrêt propre : moteurs à zéro sur tous les hubs connectés.
     pub async fn shutdown(&self) {
         let hubs: Vec<Arc<HubHandle>> = {
-            let mut core = self.core.lock().unwrap();
+            let mut core = self.core.locked();
             core.ctl.stop_all();
-            core.hubs
-                .values()
-                .cloned()
-                .chain(core.probes.values().map(|(h, _)| h.clone()))
-                .collect()
+            core.links.motor_hubs()
         };
         futures::future::join_all(hubs.iter().map(|h| h.stop_all())).await;
     }

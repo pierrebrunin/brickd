@@ -189,6 +189,7 @@ pub fn config_alias(c: &Creation, dev: &GamepadDev) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sync::LockExt;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
@@ -202,13 +203,13 @@ mod tests {
 
     impl FakeHub {
         fn port(&self, p: &str) -> f32 {
-            self.targets.lock().unwrap().get(p).copied().unwrap_or(0.0)
+            self.targets.locked().get(p).copied().unwrap_or(0.0)
         }
     }
 
     impl HubLink for FakeHub {
         fn set_targets(&self, t: BTreeMap<String, f32>) {
-            *self.targets.lock().unwrap() = t;
+            *self.targets.locked() = t;
         }
         fn is_connected(&self) -> bool {
             self.connected.load(Ordering::Relaxed)
