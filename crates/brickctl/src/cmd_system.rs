@@ -203,6 +203,11 @@ pub fn service(cmd: ServiceCmd) -> Result<()> {
     }
 }
 
+fn service_installed() -> bool {
+    Path::new("/etc/systemd/system/brickd.service").exists()
+        || Path::new("/usr/lib/systemd/system/brickd.service").exists()
+}
+
 fn install(brickd: Option<String>) -> Result<()> {
     if !unsafe_is_root() {
         bail!("à lancer avec sudo : sudo brickctl service install");
@@ -297,10 +302,8 @@ pub fn doctor() -> Result<()> {
             ui::dim("ERTM désactivé (utile seulement pour les anciennes manettes Xbox One)")
         );
     }
-    let service = Path::new("/etc/systemd/system/brickd.service").exists()
-        || Path::new("/usr/lib/systemd/system/brickd.service").exists();
     check(
-        service,
+        service_installed(),
         "service brickd installé",
         "service brickd non installé : sudo brickctl service install",
     );
@@ -496,8 +499,19 @@ pub fn setup() -> Result<()> {
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
+    let dev = ["BRICKD_CONFIG_DIR", "BRICKD_STATE_DIR", "BRICKD_SOCKET"]
+        .iter()
+        .any(|v| std::env::var_os(v).is_some());
     if enabled {
         ui::ok("brickd démarre automatiquement au boot");
+    } else if dev {
+        // Configuration de développement : le service système ne la lirait pas.
+        ui::warn(
+            "configuration hors des chemins système (variables BRICKD_*) : démarrage automatique non proposé",
+        );
+    } else if !service_installed() {
+        ui::warn("le service brickd n'est pas installé. Pour le démarrage automatique :");
+        println!("    sudo brickctl service install && sudo brickctl service enable");
     } else if ui::confirm("Démarrer brickd automatiquement au boot ?", true)? {
         systemctl(&["enable", "brickd"])?;
     }
