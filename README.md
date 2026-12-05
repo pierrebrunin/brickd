@@ -19,6 +19,34 @@ recommandé) et armv7 (Raspberry Pi sous système 32 bits). glibc ≥ 2.34 :
 Raspberry Pi OS bookworm, Debian 12, Ubuntu 22.04 ou plus récents. Seul BlueZ
 (`bluetooth.service`) est requis sur la cible.
 
+## Prérequis : Bluetooth (BlueZ)
+
+```sh
+sudo apt update
+sudo apt install bluez
+sudo apt install pi-bluetooth      # Raspberry Pi OS : démarre la puce intégrée
+sudo systemctl enable --now bluetooth
+```
+
+Vérifier (redémarrer d'abord après l'installation de `pi-bluetooth`) :
+
+```sh
+bluetoothctl list                   # une ligne « Controller … »
+sudo btmgmt info | grep -i settings # « le » (Bluetooth basse consommation) présent
+bluetoothctl --timeout 15 scan le   # hub allumé : « Smart Hub » ou 90:84:2B:…
+```
+
+Si `bluetoothctl list` n'affiche rien : `sudo rfkill unblock bluetooth`, et
+retirer une éventuelle ligne `dtoverlay=disable-bt` de
+`/boot/firmware/config.txt` (Raspberry Pi), puis redémarrer.
+
+Raspberry Pi 3/4/5, Zero W et Zero 2 W ont le Bluetooth intégré ; Pi 1 et 2 :
+dongle USB. Sur Pi 3 et Zero, Bluetooth et Wi-Fi 2,4 GHz partagent la même
+radio : en cas de coupures, Ethernet ou un dongle Bluetooth USB
+(`adapter = "hci1"` dans `/etc/brickd/brickd.toml`).
+
+Une fois brickd installé, `brickctl doctor` refait ces vérifications.
+
 ## Installation
 
 Dernière version, sur PC ou Raspberry Pi (détecte l'architecture, vérifie la

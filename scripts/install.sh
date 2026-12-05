@@ -47,6 +47,17 @@ ask() {
     return 1
 }
 
+# BlueZ est le seul prérequis : on prévient s'il manque (sans bloquer).
+if ! command -v bluetoothctl >/dev/null 2>&1 || ! systemctl list-unit-files bluetooth.service >/dev/null 2>&1; then
+    t "attention : BlueZ (Bluetooth) introuvable. L'installer : sudo apt install bluez" \
+        "warning: BlueZ (Bluetooth) not found. Install it: sudo apt install bluez"
+    echo
+elif ! systemctl is-active --quiet bluetooth; then
+    t "attention : le service bluetooth est arrêté. Le démarrer : sudo systemctl enable --now bluetooth" \
+        "warning: the bluetooth service is stopped. Start it: sudo systemctl enable --now bluetooth"
+    echo
+fi
+
 previous=$(/usr/local/bin/brickctl --version 2>/dev/null || true)
 install -m755 brickd brickctl /usr/local/bin/
 install -d /usr/share/doc/brickd
