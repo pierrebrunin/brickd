@@ -13,6 +13,8 @@ mod input;
 mod links;
 mod server;
 mod sync;
+#[cfg(test)]
+mod uinput_tests;
 
 use anyhow::Result;
 use brick_core::config;

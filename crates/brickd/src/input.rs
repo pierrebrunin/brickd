@@ -130,7 +130,8 @@ impl Inputs {
                                 );
                                 denied_logged = true;
                             }
-                            ignored.insert(p.clone());
+                            // Pas ignoré : juste après le branchement, udev
+                            // n'a pas encore donné les droits ; on réessaie.
                         }
                         Err(e) => {
                             tracing::debug!("{} : {e}", p.display());
@@ -172,10 +173,7 @@ impl Inputs {
             )
         );
         let (cmd_tx, cmd_rx) = mpsc::channel(4);
-        self.devices
-            .lock()
-            .unwrap()
-            .insert(key.clone(), (info.clone(), cmd_tx));
+        self.devices.locked().insert(key.clone(), (info.clone(), cmd_tx));
         let stream = dev.into_event_stream()?;
         let devices = self.devices.clone();
         tokio::spawn(async move {
@@ -189,13 +187,7 @@ impl Inputs {
     }
 
     pub fn list(&self) -> Vec<GamepadDev> {
-        let mut v: Vec<GamepadDev> = self
-            .devices
-            .lock()
-            .unwrap()
-            .values()
-            .map(|(d, _)| d.clone())
-            .collect();
+        let mut v: Vec<GamepadDev> = self.devices.locked().values().map(|(d, _)| d.clone()).collect();
         v.sort_by(|a, b| a.path.cmp(&b.path));
         v
     }
