@@ -105,18 +105,25 @@ impl Learner {
             println!("  {prompt}");
             if let Some(l) = self.wait(Duration::from_secs(20), only) {
                 println!(
-                    "    → {} détecté{}",
-                    controls::label(&l.control),
-                    if l.controller.starts_with('_') {
-                        String::new()
-                    } else {
-                        format!(" ({})", l.controller)
-                    }
+                    "{}",
+                    trf!(
+                        "    → {} détecté{}",
+                        "    → {} detected{}",
+                        controls::label(&l.control),
+                        if l.controller.starts_with('_') {
+                            String::new()
+                        } else {
+                            format!(" ({})", l.controller)
+                        }
+                    )
                 );
                 return Ok(l);
             }
-            if !crate::ui::confirm("Rien détecté. Réessayer ?", true)? {
-                anyhow::bail!("aucune commande détectée");
+            if !crate::ui::confirm(
+                tr!("Rien détecté. Réessayer ?", "Nothing detected. Try again?"),
+                true,
+            )? {
+                anyhow::bail!("{}", tr!("aucune commande détectée", "no control detected"));
             }
         }
     }

@@ -16,15 +16,15 @@ pub struct Doc {
 }
 
 fn to_table<T: Serialize>(v: &T) -> Result<Table> {
-    let d = toml_edit::ser::to_document(v).context("conversion TOML")?;
+    let d = toml_edit::ser::to_document(v).context(tr!("conversion TOML", "TOML conversion"))?;
     Ok(d.as_table().clone())
 }
 
 impl Doc {
     pub fn load(name: &str) -> Result<Doc> {
         let path = paths::creation_file(name);
-        let text =
-            std::fs::read_to_string(&path).with_context(|| format!("lecture de {}", path.display()))?;
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| trf!("lecture de {}", "reading {}", path.display()))?;
         let doc = text
             .parse::<DocumentMut>()
             .map_err(|e| anyhow!("{} : {e}", path.display()))?;
@@ -123,7 +123,15 @@ impl Doc {
             .section("profiles")
             .get_mut(profile)
             .and_then(Item::as_table_mut)
-            .ok_or_else(|| anyhow!("profil « {profile} » introuvable"))?;
+            .ok_or_else(|| {
+                anyhow!(
+                    "{}",
+                    trf!(
+                        "profil « {profile} » introuvable",
+                        "profile “{profile}” not found"
+                    )
+                )
+            })?;
         match v {
             Some(v) => {
                 p.insert(key, v);
@@ -141,14 +149,27 @@ impl Doc {
 
     fn bindings(&mut self, profile: &str) -> Result<&mut ArrayOfTables> {
         self.ensure_profile(profile, false);
-        let p = self.section("profiles")[profile]
-            .as_table_mut()
-            .ok_or_else(|| anyhow!("profil « {profile} » illisible"))?;
+        let p = self.section("profiles")[profile].as_table_mut().ok_or_else(|| {
+            anyhow!(
+                "{}",
+                trf!(
+                    "profil « {profile} » illisible",
+                    "profile “{profile}” is unreadable"
+                )
+            )
+        })?;
         let item = p
             .entry("bindings")
             .or_insert(Item::ArrayOfTables(ArrayOfTables::new()));
-        item.as_array_of_tables_mut()
-            .ok_or_else(|| anyhow!("`bindings` du profil « {profile} » doit être une liste [[…]]"))
+        item.as_array_of_tables_mut().ok_or_else(|| {
+            anyhow!(
+                "{}",
+                trf!(
+                    "`bindings` du profil « {profile} » doit être une liste [[…]]",
+                    "`bindings` of profile “{profile}” must be a list [[…]]"
+                )
+            )
+        })
     }
 
     pub fn add_binding(&mut self, profile: &str, b: &Binding) -> Result<()> {
@@ -161,7 +182,14 @@ impl Doc {
     pub fn remove_binding(&mut self, profile: &str, idx: usize) -> Result<()> {
         let arr = self.bindings(profile)?;
         if idx >= arr.len() {
-            bail!("le profil « {profile} » n'a pas d'association n° {}", idx + 1);
+            bail!(
+                "{}",
+                trf!(
+                    "le profil « {profile} » n'a pas d'association n° {}",
+                    "profile “{profile}” has no binding #{}",
+                    idx + 1
+                )
+            );
         }
         arr.remove(idx);
         Ok(())
@@ -186,15 +214,18 @@ impl Doc {
             .section("hubs")
             .get_mut(hub)
             .and_then(Item::as_table_mut)
-            .ok_or_else(|| anyhow!("hub « {hub} » introuvable"))?;
+            .ok_or_else(|| anyhow!("{}", trf!("hub « {hub} » introuvable", "hub “{hub}” not found")))?;
         let ch = h.entry("channels").or_insert(Item::Table(Table::new()));
         let ch = ch
             .as_table_like_mut()
-            .ok_or_else(|| anyhow!("`channels` illisible"))?;
+            .ok_or_else(|| anyhow!("{}", tr!("`channels` illisible", "`channels` is unreadable")))?;
         let entry = ch.entry(port).or_insert(value(toml_edit::InlineTable::new()));
-        let t = entry
-            .as_table_like_mut()
-            .ok_or_else(|| anyhow!("canal {port} illisible"))?;
+        let t = entry.as_table_like_mut().ok_or_else(|| {
+            anyhow!(
+                "{}",
+                trf!("canal {port} illisible", "channel {port} is unreadable")
+            )
+        })?;
         match v {
             Some(v) => {
                 t.insert(key, Item::Value(v));

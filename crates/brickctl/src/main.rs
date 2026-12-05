@@ -1,5 +1,8 @@
 //! brickctl : configuration de brickd (créations, hubs, manettes, mapping).
 
+#[macro_use]
+extern crate brick_core;
+
 mod client;
 mod cmd_controller;
 mod cmd_creation;
@@ -84,7 +87,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Monitor => cmd_status::monitor(),
         Cmd::Stop => {
             client::call::<_, serde_json::Value>(brick_core::ipc::method::STOP_ALL, ())?;
-            ui::ok("moteurs arrêtés");
+            ui::ok(tr!("moteurs arrêtés", "motors stopped"));
             Ok(())
         }
         Cmd::Creation(x) => cmd_creation::run(x),
@@ -115,7 +118,7 @@ fn main() {
     let cli = Cli::parse();
     if let Err(e) = run(cli) {
         if ui::is_cancel(&e) {
-            ui::warn("annulé");
+            ui::warn(tr!("annulé", "cancelled"));
             std::process::exit(130);
         }
         ui::fail(format!("{e:#}"));

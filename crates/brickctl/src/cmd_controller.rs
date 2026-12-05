@@ -38,16 +38,16 @@ fn describe(g: &GamepadInfo) -> String {
         state.push("USB".to_string());
     } else {
         if g.paired {
-            state.push("appairée".into());
+            state.push(tr!("appairée", "paired").into());
         }
         if g.trusted {
-            state.push("de confiance".into());
+            state.push(tr!("de confiance", "trusted").into());
         }
     }
     state.push(if g.connected {
-        "connectée".green().to_string()
+        tr!("connectée", "connected").green().to_string()
     } else {
-        "éteinte".yellow().to_string()
+        tr!("éteinte", "off").yellow().to_string()
     });
     let mut s = format!(
         "{:<28} {:<17} {}",
@@ -56,7 +56,10 @@ fn describe(g: &GamepadInfo) -> String {
         state.join(", ")
     );
     if let Some(a) = &g.alias {
-        s.push_str(&ui::dim(format!("  (déjà déclarée : {a})")));
+        s.push_str(&ui::dim(trf!(
+            "  (déjà déclarée : {a})",
+            "  (already declared: {a})"
+        )));
     }
     s
 }
@@ -67,12 +70,25 @@ pub fn list() -> Result<Vec<GamepadInfo>> {
 
 /// Appaire une nouvelle manette. Renvoie sa description une fois connectée.
 pub fn pair() -> Result<GamepadInfo> {
-    ui::info("mettre la manette en mode appairage :");
+    ui::info(tr!(
+        "mettre la manette en mode appairage :",
+        "put the controller in pairing mode:"
+    ));
     println!(
-        "    Xbox : maintenir le petit bouton d'appairage (sur la tranche) jusqu'au clignotement rapide"
+        "{}",
+        tr!(
+            "    Xbox : maintenir le petit bouton d'appairage (sur la tranche) jusqu'au clignotement rapide",
+            "    Xbox: hold the small pairing button (on the top edge) until it blinks fast"
+        )
     );
-    println!("    PlayStation : maintenir Share + PS ; Switch Pro : bouton sur la tranche");
-    ui::info("recherche (60 s au plus)…");
+    println!(
+        "{}",
+        tr!(
+            "    PlayStation : maintenir Share + PS ; Switch Pro : bouton sur la tranche",
+            "    PlayStation: hold Share + PS; Switch Pro: button on the edge"
+        )
+    );
+    ui::info(tr!("recherche (60 s au plus)…", "searching (60 s at most)…"));
     let mut found: BTreeMap<String, GamepadInfo> = BTreeMap::new();
     let mut c = client::connect()?;
     let start = std::time::Instant::now();
@@ -82,7 +98,7 @@ pub fn pair() -> Result<GamepadInfo> {
         }
         let Some(mac) = g.mac.clone() else { return true };
         if !found.contains_key(&mac) {
-            println!("    trouvée : {} {}", g.name, mac);
+            println!("{}", trf!("    trouvée : {} {}", "    found: {} {}", g.name, mac));
         }
         found.insert(mac, g);
         // On laisse quelques secondes pour voir d'autres manettes.
@@ -95,16 +111,22 @@ pub fn pair() -> Result<GamepadInfo> {
     }
     let list: Vec<GamepadInfo> = found.into_values().collect();
     let g = match list.len() {
-        0 => bail!("aucune manette en mode appairage trouvée"),
+        0 => bail!(
+            "{}",
+            tr!(
+                "aucune manette en mode appairage trouvée",
+                "no controller in pairing mode found"
+            )
+        ),
         1 => list.into_iter().next().unwrap(),
         _ => {
             let labels: Vec<String> = list.iter().map(describe).collect();
-            let i = ui::pick_index("Quelle manette ?", labels, 0)?;
+            let i = ui::pick_index(tr!("Quelle manette ?", "Which controller?"), labels, 0)?;
             list.into_iter().nth(i).unwrap()
         }
     };
     let mac = g.mac.clone().unwrap();
-    ui::info(format!("appairage de {} ({mac})…", g.name));
+    ui::info(trf!("appairage de {} ({mac})…", "pairing {} ({mac})…", g.name));
     let g: Option<GamepadInfo> = client::call(
         method::CONTROLLER_PAIR,
         Mac {
@@ -112,8 +134,20 @@ pub fn pair() -> Result<GamepadInfo> {
             timeout_s: None,
         },
     )?;
-    let g = g.ok_or_else(|| anyhow!("manette introuvable après l'appairage"))?;
-    ui::ok(format!("{} appairée et connectée", g.name));
+    let g = g.ok_or_else(|| {
+        anyhow!(
+            "{}",
+            tr!(
+                "manette introuvable après l'appairage",
+                "controller not found after pairing"
+            )
+        )
+    })?;
+    ui::ok(trf!(
+        "{} appairée et connectée",
+        "{} paired and connected",
+        g.name
+    ));
     Ok(g)
 }
 
@@ -123,8 +157,14 @@ fn connect(g: &GamepadInfo) -> Result<GamepadInfo> {
     if g.connected && g.path.is_some() {
         return Ok(g.clone());
     }
-    let mac = g.mac.clone().ok_or_else(|| anyhow!("manette sans adresse"))?;
-    ui::info("allumer la manette (bouton Xbox / PS / Home)…");
+    let mac = g
+        .mac
+        .clone()
+        .ok_or_else(|| anyhow!("{}", tr!("manette sans adresse", "controller without an address")))?;
+    ui::info(tr!(
+        "allumer la manette (bouton Xbox / PS / Home)…",
+        "turn the controller on (Xbox / PS / Home button)…"
+    ));
     match client::call::<_, Option<GamepadInfo>>(
         method::CONTROLLER_CONNECT,
         Mac {
@@ -133,14 +173,24 @@ fn connect(g: &GamepadInfo) -> Result<GamepadInfo> {
         },
     ) {
         Ok(Some(g)) => {
-            ui::ok(format!("connectée ({})", g.path.clone().unwrap_or_default()));
+            ui::ok(trf!(
+                "connectée ({})",
+                "connected ({})",
+                g.path.clone().unwrap_or_default()
+            ));
             Ok(g)
         }
-        Ok(None) => bail!("manette introuvable"),
+        Ok(None) => bail!("{}", tr!("manette introuvable", "controller not found")),
         Err(e) => {
             ui::fail(format!("{e:#}"));
-            if !ui::confirm("Supprimer l'ancien appairage et en refaire un ?", true)? {
-                bail!("manette non connectée");
+            if !ui::confirm(
+                tr!(
+                    "Supprimer l'ancien appairage et en refaire un ?",
+                    "Remove the old pairing and pair again?"
+                ),
+                true,
+            )? {
+                bail!("{}", tr!("manette non connectée", "controller not connected"));
             }
             let _: serde_json::Value = client::call(method::CONTROLLER_FORGET, Mac { mac, timeout_s: None })?;
             pair()
@@ -162,20 +212,28 @@ fn rumble(who: &str) {
 pub fn check_buttons(device: &str) -> Result<()> {
     rumble(device);
     let l = Learner::start(true)?;
-    println!("  Appuyer sur A pour vérifier…");
+    println!("{}", tr!("  Appuyer sur A pour vérifier…", "  Press A to check…"));
     for _ in 0..3 {
         match l.wait(Duration::from_secs(15), None) {
             Some(x) if x.control == "A" => {
-                ui::ok("bouton A reçu");
+                ui::ok(tr!("bouton A reçu", "button A received"));
                 return Ok(());
             }
-            Some(x) => println!("    reçu : {} (attendu : A)", controls::label(&x.control)),
+            Some(x) => println!(
+                "{}",
+                trf!(
+                    "    reçu : {} (attendu : A)",
+                    "    received: {} (expected: A)",
+                    controls::label(&x.control)
+                )
+            ),
             None => break,
         }
     }
-    ui::warn(
+    ui::warn(tr!(
         "A non reçu : la correspondance des boutons sera réglée par le mode apprentissage (`brickctl map`)",
-    );
+        "A not received: button mapping will be set in learning mode (`brickctl map`)"
+    ));
     Ok(())
 }
 
@@ -183,14 +241,29 @@ pub fn add(creation: Option<String>) -> Result<Option<String>> {
     let cname = cmd_creation::resolve(creation)?;
     let mut doc = Doc::load(&cname)?;
     let existing = doc.creation()?;
-    ui::title(format!("Ajout d'une manette à « {cname} »"));
+    ui::title(trf!(
+        "Ajout d'une manette à « {cname} »",
+        "Adding a controller to “{cname}”"
+    ));
 
     let all: Vec<GamepadInfo> = list()?.into_iter().filter(|g| !is_remote(g)).collect();
     let mut labels: Vec<String> = all.iter().map(describe).collect();
-    labels.push("Appairer une nouvelle manette Bluetooth".into());
-    labels.push("Télécommande LEGO Powered Up 88010".into());
+    labels.push(
+        tr!(
+            "Appairer une nouvelle manette Bluetooth",
+            "Pair a new Bluetooth controller"
+        )
+        .into(),
+    );
+    labels.push(
+        tr!(
+            "Télécommande LEGO Powered Up 88010",
+            "LEGO Powered Up remote 88010"
+        )
+        .into(),
+    );
     let start = all.iter().position(|g| g.alias.is_none()).unwrap_or(0);
-    let i = ui::pick_index("Manette :", labels, start)?;
+    let i = ui::pick_index(tr!("Manette :", "Controller:"), labels, start)?;
     if i == all.len() + 1 {
         return add_remote(doc, &existing);
     }
@@ -203,7 +276,10 @@ pub fn add(creation: Option<String>) -> Result<Option<String>> {
     if let Some(a) = &g.alias
         && existing.controllers.contains_key(a)
     {
-        ui::info(format!("cette manette est déjà déclarée sous le nom « {a} »"));
+        ui::info(trf!(
+            "cette manette est déjà déclarée sous le nom « {a} »",
+            "this controller is already declared as “{a}”"
+        ));
         return Ok(Some(a.clone()));
     }
     let taken: Vec<String> = existing.controllers.keys().cloned().collect();
@@ -211,7 +287,11 @@ pub fn add(creation: Option<String>) -> Result<Option<String>> {
         .map(|n| format!("pad{n}"))
         .find(|n| !taken.contains(n))
         .unwrap();
-    let alias = ui::name("Nom pour cette manette :", &default, &taken)?;
+    let alias = ui::name(
+        tr!("Nom pour cette manette :", "Name for this controller:"),
+        &default,
+        &taken,
+    )?;
     if let Some(dev) = g.mac.clone().or(g.path.clone()) {
         check_buttons(&dev)?;
     }
@@ -224,7 +304,10 @@ pub fn add(creation: Option<String>) -> Result<Option<String>> {
         },
     )?;
     cmd_creation::print_issues(&doc.save()?);
-    ui::ok(format!("manette « {alias} » ajoutée à « {cname} »"));
+    ui::ok(trf!(
+        "manette « {alias} » ajoutée à « {cname} »",
+        "controller “{alias}” added to “{cname}”"
+    ));
     Ok(Some(alias))
 }
 
@@ -234,7 +317,10 @@ fn is_remote(g: &GamepadInfo) -> bool {
 
 /// Télécommande 88010 : pas d'appairage, brickd s'y connecte directement.
 fn add_remote(mut doc: Doc, existing: &brick_core::config::Creation) -> Result<Option<String>> {
-    ui::info("allumer la télécommande (bouton vert) : sa LED clignote…");
+    ui::info(tr!(
+        "allumer la télécommande (bouton vert) : sa LED clignote…",
+        "turn the remote on (green button): its LED blinks…"
+    ));
     let mut found: BTreeMap<String, GamepadInfo> = BTreeMap::new();
     let known: Vec<String> = existing
         .controllers
@@ -249,7 +335,7 @@ fn add_remote(mut doc: Doc, existing: &brick_core::config::Creation) -> Result<O
             && !known.iter().any(|k| k.eq_ignore_ascii_case(&m))
         {
             if !found.contains_key(&m) {
-                println!("    trouvée : {m}");
+                println!("{}", trf!("    trouvée : {m}", "    found: {m}"));
             }
             found.insert(m, g);
         }
@@ -257,11 +343,17 @@ fn add_remote(mut doc: Doc, existing: &brick_core::config::Creation) -> Result<O
     });
     let list: Vec<GamepadInfo> = found.into_values().collect();
     let g = match list.len() {
-        0 => bail!("aucune télécommande trouvée (allumée ? déjà connectée à un autre appareil ?)"),
+        0 => bail!(
+            "{}",
+            tr!(
+                "aucune télécommande trouvée (allumée ? déjà connectée à un autre appareil ?)",
+                "no remote found (turned on? already connected to another device?)"
+            )
+        ),
         1 => list.into_iter().next().unwrap(),
         _ => {
             let labels: Vec<String> = list.iter().map(|g| g.mac.clone().unwrap_or_default()).collect();
-            let i = ui::pick_index("Quelle télécommande ?", labels, 0)?;
+            let i = ui::pick_index(tr!("Quelle télécommande ?", "Which remote?"), labels, 0)?;
             list.into_iter().nth(i).unwrap()
         }
     };
@@ -275,7 +367,11 @@ fn add_remote(mut doc: Doc, existing: &brick_core::config::Creation) -> Result<O
         })
         .find(|n| !taken.contains(n))
         .unwrap();
-    let alias = ui::name("Nom pour cette télécommande :", &default, &taken)?;
+    let alias = ui::name(
+        tr!("Nom pour cette télécommande :", "Name for this remote:"),
+        &default,
+        &taken,
+    )?;
     doc.set_controller(
         &alias,
         &ControllerConfig {
@@ -285,15 +381,25 @@ fn add_remote(mut doc: Doc, existing: &brick_core::config::Creation) -> Result<O
         },
     )?;
     cmd_creation::print_issues(&doc.save()?);
-    ui::ok(format!(
-        "télécommande « {alias} » ajoutée ; brickd s'y connecte (LED verte)"
+    ui::ok(trf!(
+        "télécommande « {alias} » ajoutée ; brickd s'y connecte (LED verte)",
+        "remote “{alias}” added; brickd connects to it (green LED)"
     ));
     // Vérification : brickd doit maintenant recevoir ses touches.
     let l = Learner::start(true)?;
-    println!("  Appuyer sur « + » à gauche pour vérifier…");
+    println!(
+        "{}",
+        tr!(
+            "  Appuyer sur « + » à gauche pour vérifier…",
+            "  Press “+” on the left to check…"
+        )
+    );
     match l.wait(Duration::from_secs(30), Some(&alias)) {
-        Some(x) => ui::ok(format!("reçu : {}", controls::label(&x.control))),
-        None => ui::warn("rien reçu : vérifier `brickctl status` (connexion de la télécommande)"),
+        Some(x) => ui::ok(trf!("reçu : {}", "received: {}", controls::label(&x.control))),
+        None => ui::warn(tr!(
+            "rien reçu : vérifier `brickctl status` (connexion de la télécommande)",
+            "nothing received: check `brickctl status` (remote connection)"
+        )),
     }
     Ok(Some(alias))
 }
@@ -303,7 +409,10 @@ pub fn run(creation: Option<String>, cmd: ControllerCmd) -> Result<()> {
         ControllerCmd::List => {
             let l = list()?;
             if l.is_empty() {
-                ui::info("aucune manette appairée ni connectée (`brickctl controller add`)");
+                ui::info(tr!(
+                    "aucune manette appairée ni connectée (`brickctl controller add`)",
+                    "no paired or connected controller (`brickctl controller add`)"
+                ));
             }
             for g in &l {
                 println!("{}", describe(g));
@@ -314,7 +423,7 @@ pub fn run(creation: Option<String>, cmd: ControllerCmd) -> Result<()> {
         ControllerCmd::Pair => pair().map(|_| ()),
         ControllerCmd::Forget { mac } => {
             let _: serde_json::Value = client::call(method::CONTROLLER_FORGET, Mac { mac, timeout_s: None })?;
-            ui::ok("appairage supprimé");
+            ui::ok(tr!("appairage supprimé", "pairing removed"));
             Ok(())
         }
         ControllerCmd::Test { alias } => {
@@ -322,7 +431,13 @@ pub fn run(creation: Option<String>, cmd: ControllerCmd) -> Result<()> {
                 rumble(a);
             }
             let l = Learner::start(true)?;
-            println!("Actionner les commandes (pilotage suspendu). Ctrl-C pour quitter.");
+            println!(
+                "{}",
+                tr!(
+                    "Actionner les commandes (pilotage suspendu). Ctrl-C pour quitter.",
+                    "Use the controls (control suspended). Ctrl-C to quit."
+                )
+            );
             loop {
                 if let Some(x) = l.wait(Duration::from_secs(3600), alias.as_deref()) {
                     println!(
@@ -340,7 +455,10 @@ pub fn run(creation: Option<String>, cmd: ControllerCmd) -> Result<()> {
             let mut doc = Doc::load(&cname)?;
             let c = doc.creation()?;
             if !c.controllers.contains_key(&alias) {
-                bail!("manette « {alias} » inconnue");
+                bail!(
+                    "{}",
+                    trf!("manette « {alias} » inconnue", "unknown controller “{alias}”")
+                );
             }
             let prefix = format!("{alias}:");
             let mut uses = vec![];
@@ -353,8 +471,9 @@ pub fn run(creation: Option<String>, cmd: ControllerCmd) -> Result<()> {
             }
             if !uses.is_empty()
                 && !ui::confirm(
-                    &format!(
+                    &trf!(
                         "{} association(s) utilisent cette manette : les supprimer aussi ?",
+                        "{} binding(s) use this controller: delete them too?",
                         uses.len()
                     ),
                     true,
@@ -373,21 +492,62 @@ pub fn run(creation: Option<String>, cmd: ControllerCmd) -> Result<()> {
             }
             doc.remove_controller(&alias);
             cmd_creation::print_issues(&doc.save()?);
-            ui::ok(format!("manette « {alias} » retirée"));
+            ui::ok(trf!(
+                "manette « {alias} » retirée",
+                "controller “{alias}” removed"
+            ));
             Ok(())
         }
         ControllerCmd::Types => {
-            println!("Manettes reconnues par le noyau (evdev), noms normalisés à la disposition Xbox :");
             println!(
-                "  {} Xbox Series X|S / One en Bluetooth (référence : 44:16:22:FE:D8:D4)",
-                "●".green()
+                "{}",
+                tr!(
+                    "Manettes reconnues par le noyau (evdev), noms normalisés à la disposition Xbox :",
+                    "Controllers recognised by the kernel (evdev), names normalised to the Xbox layout:"
+                )
             );
-            println!("  ● Xbox en USB, Xbox 360 filaire (xpad), adaptateur sans fil (xone)");
-            println!("  ● PlayStation DualShock 4, DualSense : A = croix, B = rond, X = carré, Y = triangle");
-            println!("  ● Nintendo Switch Pro, Joy-Con (hid-nintendo)");
-            println!("  ● 8BitDo, Stadia, manettes HID génériques");
             println!(
-                "  Toute autre manette : noms bruts (raw:…), le mode apprentissage fonctionne toujours."
+                "{}",
+                trf!(
+                    "  {} Xbox Series X|S / One en Bluetooth (référence : 44:16:22:FE:D8:D4)",
+                    "  {} Xbox Series X|S / One over Bluetooth (reference: 44:16:22:FE:D8:D4)",
+                    "●".green()
+                )
+            );
+            println!(
+                "{}",
+                tr!(
+                    "  ● Xbox en USB, Xbox 360 filaire (xpad), adaptateur sans fil (xone)",
+                    "  ● Xbox over USB, wired Xbox 360 (xpad), wireless adapter (xone)"
+                )
+            );
+            println!(
+                "{}",
+                tr!(
+                    "  ● PlayStation DualShock 4, DualSense : A = croix, B = rond, X = carré, Y = triangle",
+                    "  ● PlayStation DualShock 4, DualSense: A = cross, B = circle, X = square, Y = triangle"
+                )
+            );
+            println!(
+                "{}",
+                tr!(
+                    "  ● Nintendo Switch Pro, Joy-Con (hid-nintendo)",
+                    "  ● Nintendo Switch Pro, Joy-Con (hid-nintendo)"
+                )
+            );
+            println!(
+                "{}",
+                tr!(
+                    "  ● 8BitDo, Stadia, manettes HID génériques",
+                    "  ● 8BitDo, Stadia, generic HID gamepads"
+                )
+            );
+            println!(
+                "{}",
+                tr!(
+                    "  Toute autre manette : noms bruts (raw:…), le mode apprentissage fonctionne toujours.",
+                    "  Any other controller: raw names (raw:…), learning mode always works."
+                )
             );
             Ok(())
         }

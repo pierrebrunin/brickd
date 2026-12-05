@@ -22,16 +22,14 @@ pub fn connect() -> Result<Client> {
     let s = UnixStream::connect(&path).map_err(|e| {
         let hint = match e.kind() {
             std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
-                "le démon brickd ne tourne pas. Le démarrer : `sudo systemctl start brickd` \
-                 (ou `brickctl service install` s'il n'est pas installé)"
+                tr!("le démon brickd ne tourne pas. Le démarrer : `sudo systemctl start brickd` (ou `brickctl service install` s'il n'est pas installé)", "the brickd daemon is not running. Start it: `sudo systemctl start brickd` (or `brickctl service install` if it is not installed)")
             }
             std::io::ErrorKind::PermissionDenied => {
-                "accès refusé : ajouter votre utilisateur au groupe `brickd` \
-                 (`sudo usermod -aG brickd $USER`, puis se reconnecter)"
+                tr!("accès refusé : ajouter votre utilisateur au groupe `brickd` (`sudo usermod -aG brickd $USER`, puis se reconnecter)", "access denied: add your user to the `brickd` group (`sudo usermod -aG brickd $USER`, then log in again)")
             }
             _ => "",
         };
-        anyhow!("connexion à {} impossible : {e}\n→ {hint}", path.display())
+        anyhow!("{}", trf!("connexion à {} impossible : {e}\n→ {hint}", "cannot connect to {}: {e}\n→ {hint}", path.display()))
     })?;
     Ok(Client {
         reader: BufReader::new(s.try_clone()?),
@@ -50,14 +48,22 @@ impl Client {
             params,
         })?;
         line.push(b'\n');
-        self.writer.write_all(&line).context("envoi au démon")?;
+        self.writer
+            .write_all(&line)
+            .context(tr!("envoi au démon", "sending to the daemon"))?;
         Ok(id)
     }
 
     fn read(&mut self) -> Result<Reply> {
         let mut line = String::new();
         if self.reader.read_line(&mut line)? == 0 {
-            bail!("le démon a fermé la connexion");
+            bail!(
+                "{}",
+                tr!(
+                    "le démon a fermé la connexion",
+                    "the daemon closed the connection"
+                )
+            );
         }
         Ok(serde_json::from_str(&line)?)
     }

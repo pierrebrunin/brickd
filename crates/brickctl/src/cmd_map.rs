@@ -103,17 +103,32 @@ pub enum SequenceCmd {
     },
 }
 
-pub const TEMPLATES: &[(&str, &str)] = &[
-    (
-        "train",
-        "train : crans (+/−), gâchettes avant/arrière, arrêt du train, arrêt général, lumières",
-    ),
-    (
-        "voiture",
-        "voiture : avancer/reculer aux gâchettes, direction au stick",
-    ),
-    ("chenille", "engin à chenilles : un stick par chenille"),
-];
+/// Modèles de mapping : (nom, description).
+pub fn templates() -> [(&'static str, &'static str); 3] {
+    [
+        (
+            "train",
+            tr!(
+                "train : crans (+/−), gâchettes avant/arrière, arrêt du train, arrêt général, lumières",
+                "train: steps (+/−), forward/reverse triggers, train stop, emergency stop, lights"
+            ),
+        ),
+        (
+            "voiture",
+            tr!(
+                "voiture : avancer/reculer aux gâchettes, direction au stick",
+                "car: forward/reverse with the triggers, steering with the stick"
+            ),
+        ),
+        (
+            "chenille",
+            tr!(
+                "engin à chenilles : un stick par chenille",
+                "tracked vehicle: one stick per track"
+            ),
+        ),
+    ]
+}
 
 /// Session d'édition d'une création pendant un assistant.
 struct Session {
@@ -166,12 +181,17 @@ impl Session {
             .map(|n| format!("pad{n}"))
             .find(|n| !taken.contains(n))
             .unwrap();
-        ui::info(format!(
+        ui::info(trf!(
             "cette manette ({}) n'est pas encore déclarée dans « {} »",
+            "this controller ({}) is not declared in “{}” yet",
             name.clone().unwrap_or_else(|| l.device.clone()),
             c.name
         ));
-        let alias = ui::name("Nom pour cette manette :", &default, &taken)?;
+        let alias = ui::name(
+            tr!("Nom pour cette manette :", "Name for this controller:"),
+            &default,
+            &taken,
+        )?;
         self.doc.set_controller(
             &alias,
             &ControllerConfig {
@@ -196,14 +216,19 @@ impl Session {
             .unwrap_or_default();
         if !same.is_empty() {
             let what: Vec<String> = same.iter().map(|o| describe_binding(o)).collect();
-            ui::warn(format!(
+            ui::warn(trf!(
                 "{} est déjà utilisé : {}",
+                "{} is already used: {}",
                 input_label(&b.input),
                 what.join(" ; ")
             ));
             let choice = ui::pick_index(
-                "Que faire ?",
-                vec!["Remplacer", "Garder les deux", "Annuler cette association"],
+                tr!("Que faire ?", "What to do?"),
+                vec![
+                    "Remplacer",
+                    tr!("Garder les deux", "Keep both"),
+                    tr!("Annuler cette association", "Cancel this binding"),
+                ],
                 0,
             )?;
             match choice {
@@ -238,13 +263,21 @@ pub fn describe_binding(b: &Binding) -> String {
     let targets = b.target.list().join(", ");
     let what = if let Some(a) = b.action {
         match a {
-            Action::Stop => format!("arrêter {targets} seulement"),
-            Action::StopAll => "ARRÊT GÉNÉRAL (tous les canaux)".into(),
-            Action::ProfileNext => "profil suivant".into(),
-            Action::ProfilePrev => "profil précédent".into(),
-            Action::Profile => format!("profil « {} »", b.profile.clone().unwrap_or_default()),
-            Action::Sequence => format!("séquence « {} »", b.sequence.clone().unwrap_or_default()),
-            Action::SequenceStop => "arrêter les séquences".into(),
+            Action::Stop => trf!("arrêter {targets} seulement", "stop {targets} only"),
+            Action::StopAll => tr!("ARRÊT GÉNÉRAL (tous les canaux)", "EMERGENCY STOP (all channels)").into(),
+            Action::ProfileNext => tr!("profil suivant", "next profile").into(),
+            Action::ProfilePrev => tr!("profil précédent", "previous profile").into(),
+            Action::Profile => trf!(
+                "profil « {} »",
+                "profile “{}”",
+                b.profile.clone().unwrap_or_default()
+            ),
+            Action::Sequence => trf!(
+                "séquence « {} »",
+                "sequence “{}”",
+                b.sequence.clone().unwrap_or_default()
+            ),
+            Action::SequenceStop => tr!("arrêter les séquences", "stop sequences").into(),
         }
     } else {
         let mode = b.mode.unwrap_or_else(|| {
@@ -257,30 +290,52 @@ pub fn describe_binding(b: &Binding) -> String {
                 _ => Mode::Axis,
             }
         });
-        let inv = if b.invert { ", inversé" } else { "" };
+        let inv = if b.invert {
+            tr!(", inversé", ", reversed")
+        } else {
+            ""
+        };
         match mode {
-            Mode::Button => format!("{targets} à {} % tant qu'appuyé{inv}", b.value.unwrap_or(100.0)),
-            Mode::Toggle => format!("{targets} : marche/arrêt à {} %{inv}", b.value.unwrap_or(100.0)),
+            Mode::Button => trf!(
+                "{targets} à {} % tant qu'appuyé{inv}",
+                "{targets} at {}% while pressed{inv}",
+                b.value.unwrap_or(100.0)
+            ),
+            Mode::Toggle => trf!(
+                "{targets} : marche/arrêt à {} %{inv}",
+                "{targets}: on/off at {}%{inv}",
+                b.value.unwrap_or(100.0)
+            ),
             Mode::Axis => {
                 let range = match b.range.unwrap_or_default() {
                     Range::Full => "",
-                    Range::Positive => ", sens +",
-                    Range::Negative => ", sens −",
+                    Range::Positive => tr!(", sens +", ", + direction"),
+                    Range::Negative => tr!(", sens −", ", − direction"),
                 };
-                format!(
+                trf!(
                     "{targets} proportionnel{range}{inv}, max {} %",
+                    "{targets} proportional{range}{inv}, max {}%",
                     b.max.unwrap_or(100.0)
                 )
             }
             Mode::TrainStep => {
                 let s = b.step.unwrap_or(1.0);
-                format!(
+                trf!(
                     "{targets} : {} d'un cran ({} crans){inv}",
-                    if s >= 0.0 { "accélère" } else { "ralentit" },
+                    "{targets}: {} one step ({} steps){inv}",
+                    if s >= 0.0 {
+                        tr!("accélère", "speed up")
+                    } else {
+                        tr!("ralentit", "slow down")
+                    },
                     b.steps.unwrap_or(5)
                 )
             }
-            Mode::Step => format!("{targets} : {:+} % par appui", b.step.unwrap_or(10.0)),
+            Mode::Step => trf!(
+                "{targets} : {:+} % par appui",
+                "{targets}: {:+}% per press",
+                b.step.unwrap_or(10.0)
+            ),
         }
     };
     format!("{} → {what}", input_label(&b.input))
@@ -302,7 +357,13 @@ fn channels(c: &Creation, kinds: &[ChannelKind]) -> Vec<(String, ChannelKind)> {
 fn pick_channels(c: &Creation, msg: &str, kinds: &[ChannelKind], preselect_all: bool) -> Result<Vec<String>> {
     let ch = channels(c, kinds);
     if ch.is_empty() {
-        bail!("aucun canal de ce type dans la création (`brickctl hub add`)");
+        bail!(
+            "{}",
+            tr!(
+                "aucun canal de ce type dans la création (`brickctl hub add`)",
+                "no channel of this kind in the creation (`brickctl hub add`)"
+            )
+        );
     }
     if ch.len() == 1 {
         ui::info(format!("{msg} {}", ch[0].0));
@@ -319,7 +380,7 @@ fn pick_channels(c: &Creation, msg: &str, kinds: &[ChannelKind], preselect_all: 
         if !sel.is_empty() {
             return Ok(sel.into_iter().map(|i| ch[i].0.clone()).collect());
         }
-        ui::warn("choisir au moins un canal");
+        ui::warn(tr!("choisir au moins un canal", "choose at least one channel"));
     }
 }
 
@@ -334,19 +395,40 @@ fn targets(v: Vec<String>) -> Targets {
 fn ensure_prerequisites(cname: &str) -> Result<()> {
     let c = brick_core::config::load_creation(cname)?;
     if c.hubs.is_empty() {
-        ui::info("la création n'a pas encore de hub");
-        if !ui::confirm("Ajouter un hub maintenant ?", true)? {
-            bail!("il faut au moins un hub pour mapper des commandes");
+        ui::info(tr!(
+            "la création n'a pas encore de hub",
+            "the creation has no hub yet"
+        ));
+        if !ui::confirm(tr!("Ajouter un hub maintenant ?", "Add a hub now?"), true)? {
+            bail!(
+                "{}",
+                tr!(
+                    "il faut au moins un hub pour mapper des commandes",
+                    "at least one hub is needed to map controls"
+                )
+            );
         }
         cmd_hub::add(Some(cname.to_string()), 10)?;
     }
     let c = brick_core::config::load_creation(cname)?;
     if c.hubs.values().all(|h| h.channels.is_empty()) {
-        bail!("aucun port configuré sur les hubs (`brickctl hub add` ou `brickctl creation edit`)");
+        bail!(
+            "{}",
+            tr!(
+                "aucun port configuré sur les hubs (`brickctl hub add` ou `brickctl creation edit`)",
+                "no port configured on the hubs (`brickctl hub add` or `brickctl creation edit`)"
+            )
+        );
     }
     if c.controllers.is_empty() {
-        ui::info("la création n'a pas encore de manette");
-        if ui::confirm("Ajouter une manette maintenant ?", true)? {
+        ui::info(tr!(
+            "la création n'a pas encore de manette",
+            "the creation has no controller yet"
+        ));
+        if ui::confirm(
+            tr!("Ajouter une manette maintenant ?", "Add a controller now?"),
+            true,
+        )? {
             cmd_controller::add(Some(cname.to_string()))?;
         }
     }
@@ -365,15 +447,26 @@ fn choose_profile(c: &Creation, wanted: Option<String>) -> Result<(String, bool)
         return Ok((c.profiles.keys().next().unwrap().clone(), false));
     }
     let mut names: Vec<String> = c.profiles.keys().cloned().collect();
-    names.push("(nouveau profil)".into());
+    names.push(tr!("(nouveau profil)", "(new profile)").into());
     let start = c
         .default_profile()
         .and_then(|d| names.iter().position(|n| n == d))
         .unwrap_or(0);
-    let i = ui::pick_index("Profil à compléter :", names.clone(), start)?;
+    let i = ui::pick_index(
+        tr!("Profil à compléter :", "Profile to fill in:"),
+        names.clone(),
+        start,
+    )?;
     if i == names.len() - 1 {
         let taken: Vec<String> = c.profiles.keys().cloned().collect();
-        Ok((ui::name("Nom du nouveau profil :", "", &taken)?, true))
+        Ok((
+            ui::name(
+                tr!("Nom du nouveau profil :", "Name of the new profile:"),
+                "",
+                &taken,
+            )?,
+            true,
+        ))
     } else {
         Ok((names[i].clone(), false))
     }
@@ -388,10 +481,16 @@ fn open_session(creation: Option<String>, profile: Option<String>) -> Result<Ses
     if new {
         doc.ensure_profile(&profile, c.profiles.is_empty());
     }
-    ui::title(format!("Création « {cname} », profil « {profile} »"));
+    ui::title(trf!(
+        "Création « {cname} », profil « {profile} »",
+        "Creation “{cname}”, profile “{profile}”"
+    ));
     println!(
         "{}",
-        ui::dim("Pendant l'assistant, les moteurs ne réagissent pas à la manette.")
+        ui::dim(tr!(
+            "Pendant l'assistant, les moteurs ne réagissent pas à la manette.",
+            "During the wizard, the motors do not react to the controller."
+        ))
     );
     Ok(Session {
         doc,
@@ -412,38 +511,44 @@ pub fn map(creation: Option<String>, args: MapArgs) -> Result<()> {
         .is_none_or(|p| p.bindings.is_empty())
     {
         // Profil vide : on propose un modèle d'abord.
-        let mut labels: Vec<String> = TEMPLATES.iter().map(|(_, d)| d.to_string()).collect();
-        labels.push("aucun modèle : associations libres".into());
-        let i = ui::pick_index("Partir d'un modèle ?", labels, 0)?;
-        if i < TEMPLATES.len() {
-            apply_template(&mut s, TEMPLATES[i].0)?;
+        let mut labels: Vec<String> = templates().iter().map(|(_, d)| d.to_string()).collect();
+        labels.push(tr!("aucun modèle : associations libres", "no template: free bindings").into());
+        let i = ui::pick_index(tr!("Partir d'un modèle ?", "Start from a template?"), labels, 0)?;
+        if i < templates().len() {
+            apply_template(&mut s, templates()[i].0)?;
             s.save()?;
-            ui::ok("modèle appliqué");
+            ui::ok(tr!("modèle appliqué", "template applied"));
         }
     }
     loop {
         let menu = vec![
-            "Ajouter une association",
-            "Appliquer un modèle",
-            "Voir les associations",
-            "Supprimer une association",
-            "Changer de profil à la manette (choisir la combinaison)",
-            "Tester (les moteurs réagissent à la manette)",
+            tr!("Ajouter une association", "Add a binding"),
+            tr!("Appliquer un modèle", "Apply a template"),
+            tr!("Voir les associations", "Show the bindings"),
+            tr!("Supprimer une association", "Delete a binding"),
+            tr!(
+                "Changer de profil à la manette (choisir la combinaison)",
+                "Switch profiles from the controller (choose the combination)"
+            ),
+            tr!(
+                "Tester (les moteurs réagissent à la manette)",
+                "Test (motors react to the controller)"
+            ),
             "Terminer",
         ];
-        match ui::pick_index("Que faire ?", menu, 0)? {
+        match ui::pick_index(tr!("Que faire ?", "What to do?"), menu, 0)? {
             0 => {
                 if free_binding(&mut s)? {
                     s.save()?;
-                    ui::ok("association enregistrée");
+                    ui::ok(tr!("association enregistrée", "binding saved"));
                 }
             }
             1 => {
-                let labels: Vec<String> = TEMPLATES.iter().map(|(_, d)| d.to_string()).collect();
-                let i = ui::pick_index("Modèle :", labels, 0)?;
-                apply_template(&mut s, TEMPLATES[i].0)?;
+                let labels: Vec<String> = templates().iter().map(|(_, d)| d.to_string()).collect();
+                let i = ui::pick_index(tr!("Modèle :", "Template:"), labels, 0)?;
+                apply_template(&mut s, templates()[i].0)?;
                 s.save()?;
-                ui::ok("modèle appliqué");
+                ui::ok(tr!("modèle appliqué", "template applied"));
             }
             2 => print_bindings(&s.creation()?, &s.profile),
             3 => {
@@ -454,13 +559,13 @@ pub fn map(creation: Option<String>, args: MapArgs) -> Result<()> {
                     .map(describe_binding)
                     .collect();
                 if list.is_empty() {
-                    ui::info("aucune association");
+                    ui::info(tr!("aucune association", "no binding"));
                     continue;
                 }
-                let i = ui::pick_index("Association à supprimer :", list, 0)?;
+                let i = ui::pick_index(tr!("Association à supprimer :", "Binding to delete:"), list, 0)?;
                 s.doc.remove_binding(&s.profile, i)?;
                 s.save()?;
-                ui::ok("supprimée");
+                ui::ok(tr!("supprimée", "deleted"));
             }
             4 => {
                 profile_switch(&mut s)?;
@@ -472,90 +577,155 @@ pub fn map(creation: Option<String>, args: MapArgs) -> Result<()> {
     }
     let c = s.creation()?;
     let n = c.profiles.get(&s.profile).map(|p| p.bindings.len()).unwrap_or(0);
-    ui::ok(format!("profil « {} » : {n} association(s)", s.profile));
+    ui::ok(trf!(
+        "profil « {} » : {n} association(s)",
+        "profile “{}”: {n} binding(s)",
+        s.profile
+    ));
     Ok(())
 }
 
 /// Association libre, guidée par la commande apprise.
 fn free_binding(s: &mut Session) -> Result<bool> {
-    let (input, l) = s.learn("Appuyer sur le bouton (ou bouger la commande) à associer…")?;
+    let (input, l) = s.learn(tr!(
+        "Appuyer sur le bouton (ou bouger la commande) à associer…",
+        "Press the button (or move the control) to bind…"
+    ))?;
     let c = s.creation()?;
     let is_axis = l.kind() != ControlKind::Button;
     let mut options = vec![];
     if is_axis {
-        options.push("Piloter des canaux proportionnellement à la commande");
+        options.push(tr!(
+            "Piloter des canaux proportionnellement à la commande",
+            "Drive channels proportionally to the control"
+        ));
     }
     options.extend([
-        "Piloter des canaux tant que la commande est appuyée",
-        "Marche / arrêt à chaque appui (bascule)",
-        "Vitesse par crans (train)",
-        "Augmenter ou diminuer par pas (lumière…)",
-        "Arrêter certains canaux (ex. le moteur seul)",
-        "Arrêt général (tous les canaux)",
-        "Profil suivant",
-        "Profil précédent",
+        tr!(
+            "Piloter des canaux tant que la commande est appuyée",
+            "Drive channels while the control is pressed"
+        ),
+        tr!(
+            "Marche / arrêt à chaque appui (bascule)",
+            "On / off at each press (toggle)"
+        ),
+        tr!("Vitesse par crans (train)", "Speed in steps (train)"),
+        tr!(
+            "Augmenter ou diminuer par pas (lumière…)",
+            "Increase or decrease in steps (light…)"
+        ),
+        tr!(
+            "Arrêter certains canaux (ex. le moteur seul)",
+            "Stop some channels (e.g. the motor only)"
+        ),
+        tr!("Arrêt général (tous les canaux)", "Emergency stop (all channels)"),
+        tr!("Profil suivant", "Next profile"),
+        tr!("Profil précédent", "Previous profile"),
     ]);
     let has_seq = !c.sequences.is_empty();
     if has_seq {
-        options.push("Lancer une séquence");
+        options.push(tr!("Lancer une séquence", "Start a sequence"));
     }
-    let choice = options[ui::pick_index("Action :", options.clone(), 0)?];
+    let choice = options[ui::pick_index(tr!("Action :", "Action:"), options.clone(), 0)?];
     let mut b = Binding {
         input: input.clone(),
         ..Default::default()
     };
     match choice {
-        "Piloter des canaux proportionnellement à la commande" => {
+        x if x
+            == tr!(
+                "Piloter des canaux proportionnellement à la commande",
+                "Drive channels proportionally to the control"
+            ) =>
+        {
             b.mode = Some(Mode::Axis);
             b.target = targets(pick_channels(
                 &c,
-                "Canaux pilotés :",
+                tr!("Canaux pilotés :", "Driven channels:"),
                 &[ChannelKind::Motor, ChannelKind::Servo, ChannelKind::Light],
                 false,
             )?);
             axis_params(&mut b, &l)?;
         }
-        "Piloter des canaux tant que la commande est appuyée" => {
+        x if x
+            == tr!(
+                "Piloter des canaux tant que la commande est appuyée",
+                "Drive channels while the control is pressed"
+            ) =>
+        {
             b.mode = Some(Mode::Button);
-            b.target = targets(pick_channels(&c, "Canaux pilotés :", &[], false)?);
+            b.target = targets(pick_channels(
+                &c,
+                tr!("Canaux pilotés :", "Driven channels:"),
+                &[],
+                false,
+            )?);
             b.value = Some(ui::percent(
-                "Valeur envoyée (%, négative = marche arrière) :",
+                tr!(
+                    "Valeur envoyée (%, négative = marche arrière) :",
+                    "Value sent (%, negative = reverse):"
+                ),
                 100.0,
                 true,
             )?);
         }
-        "Marche / arrêt à chaque appui (bascule)" => {
+        x if x
+            == tr!(
+                "Marche / arrêt à chaque appui (bascule)",
+                "On / off at each press (toggle)"
+            ) =>
+        {
             b.mode = Some(Mode::Toggle);
             b.target = targets(pick_channels(
                 &c,
-                "Canaux pilotés :",
+                tr!("Canaux pilotés :", "Driven channels:"),
                 &[ChannelKind::Motor, ChannelKind::Light],
                 false,
             )?);
-            b.value = Some(ui::percent("Valeur en marche (%) :", 100.0, true)?);
+            b.value = Some(ui::percent(
+                tr!("Valeur en marche (%) :", "Value when on (%):"),
+                100.0,
+                true,
+            )?);
         }
-        "Vitesse par crans (train)" => {
-            let t = pick_channels(&c, "Moteur(s) du train :", &[ChannelKind::Motor], true)?;
+        x if x == tr!("Vitesse par crans (train)", "Speed in steps (train)") => {
+            let t = pick_channels(
+                &c,
+                tr!("Moteur(s) du train :", "Train motor(s):"),
+                &[ChannelKind::Motor],
+                true,
+            )?;
             let accel = ui::pick_index(
-                "Cette commande :",
-                vec!["accélère d'un cran", "ralentit d'un cran"],
+                tr!("Cette commande :", "This control:"),
+                vec![
+                    tr!("accélère d'un cran", "speeds up one step"),
+                    tr!("ralentit d'un cran", "slows down one step"),
+                ],
                 0,
             )? == 0;
-            let steps: u32 = ui::number("Nombre de crans par sens :", 5u32)?;
+            let steps: u32 = ui::number(
+                tr!("Nombre de crans par sens :", "Number of steps per direction:"),
+                5u32,
+            )?;
             b.mode = Some(Mode::TrainStep);
             b.target = targets(t.clone());
             b.step = Some(if accel { 1.0 } else { -1.0 });
             b.steps = Some(steps.max(1));
             if s.add(b)?
                 && ui::confirm(
-                    &format!(
+                    &trf!(
                         "Choisir aussi la commande pour {} ?",
-                        if accel { "ralentir" } else { "accélérer" }
+                        "Also choose the control to {}?",
+                        if accel {
+                            tr!("ralentir", "slow down")
+                        } else {
+                            tr!("accélérer", "speed up")
+                        }
                     ),
                     true,
                 )?
             {
-                let (input2, _) = s.learn("Appuyer sur cette commande…")?;
+                let (input2, _) = s.learn(tr!("Appuyer sur cette commande…", "Press this control…"))?;
                 s.add(Binding {
                     input: input2,
                     target: targets(t),
@@ -567,14 +737,39 @@ fn free_binding(s: &mut Session) -> Result<bool> {
             }
             return Ok(true);
         }
-        "Augmenter ou diminuer par pas (lumière…)" => {
-            let t = pick_channels(&c, "Canaux :", &[ChannelKind::Light, ChannelKind::Motor], false)?;
-            let step = ui::percent("Pas (%, négatif pour diminuer) :", 20.0, true)?;
+        x if x
+            == tr!(
+                "Augmenter ou diminuer par pas (lumière…)",
+                "Increase or decrease in steps (light…)"
+            ) =>
+        {
+            let t = pick_channels(
+                &c,
+                tr!("Canaux :", "Channels:"),
+                &[ChannelKind::Light, ChannelKind::Motor],
+                false,
+            )?;
+            let step = ui::percent(
+                tr!(
+                    "Pas (%, négatif pour diminuer) :",
+                    "Step (%, negative to decrease):"
+                ),
+                20.0,
+                true,
+            )?;
             b.mode = Some(Mode::Step);
             b.target = targets(t.clone());
             b.step = Some(step);
-            if s.add(b)? && ui::confirm("Choisir aussi la commande inverse ?", true)? {
-                let (input2, _) = s.learn("Appuyer sur cette commande…")?;
+            if s.add(b)?
+                && ui::confirm(
+                    tr!(
+                        "Choisir aussi la commande inverse ?",
+                        "Also choose the opposite control?"
+                    ),
+                    true,
+                )?
+            {
+                let (input2, _) = s.learn(tr!("Appuyer sur cette commande…", "Press this control…"))?;
                 s.add(Binding {
                     input: input2,
                     target: targets(t),
@@ -585,17 +780,29 @@ fn free_binding(s: &mut Session) -> Result<bool> {
             }
             return Ok(true);
         }
-        "Arrêter certains canaux (ex. le moteur seul)" => {
+        x if x
+            == tr!(
+                "Arrêter certains canaux (ex. le moteur seul)",
+                "Stop some channels (e.g. the motor only)"
+            ) =>
+        {
             b.action = Some(Action::Stop);
-            b.target = targets(pick_channels(&c, "Canaux à arrêter :", &[], true)?);
+            b.target = targets(pick_channels(
+                &c,
+                tr!("Canaux à arrêter :", "Channels to stop:"),
+                &[],
+                true,
+            )?);
         }
-        "Arrêt général (tous les canaux)" => b.action = Some(Action::StopAll),
-        "Profil suivant" => b.action = Some(Action::ProfileNext),
-        "Profil précédent" => b.action = Some(Action::ProfilePrev),
-        "Lancer une séquence" => {
+        x if x == tr!("Arrêt général (tous les canaux)", "Emergency stop (all channels)") => {
+            b.action = Some(Action::StopAll)
+        }
+        x if x == tr!("Profil suivant", "Next profile") => b.action = Some(Action::ProfileNext),
+        x if x == tr!("Profil précédent", "Previous profile") => b.action = Some(Action::ProfilePrev),
+        x if x == tr!("Lancer une séquence", "Start a sequence") => {
             let names: Vec<String> = c.sequences.keys().cloned().collect();
             b.action = Some(Action::Sequence);
-            b.sequence = Some(ui::pick("Séquence :", names)?);
+            b.sequence = Some(ui::pick(tr!("Séquence :", "Sequence:"), names)?);
         }
         _ => unreachable!(),
     }
@@ -610,15 +817,19 @@ fn axis_params(b: &mut Binding, l: &Learned) -> Result<()> {
         }
         ControlKind::Stick => {
             let dir = if l.value >= 0.0 {
-                "ce sens"
+                tr!("ce sens", "this direction")
             } else {
-                "ce sens (l'autre côté)"
+                tr!("ce sens (l'autre côté)", "this direction (the other side)")
             };
             let both = ui::pick_index(
-                "Utiliser :",
+                tr!("Utiliser :", "Use:"),
                 vec![
-                    "les deux sens du stick (avant et arrière)".to_string(),
-                    format!("seulement {dir}"),
+                    tr!(
+                        "les deux sens du stick (avant et arrière)",
+                        "both directions of the stick (forward and back)"
+                    )
+                    .to_string(),
+                    trf!("seulement {dir}", "only {dir}"),
                 ],
                 0,
             )? == 0;
@@ -636,15 +847,23 @@ fn axis_params(b: &mut Binding, l: &Learned) -> Result<()> {
         }
         ControlKind::Button => {}
     }
-    if ui::pick_index("Sens de rotation :", vec!["normal", "inversé"], 0)? == 1 {
+    if ui::pick_index(
+        tr!("Sens de rotation :", "Direction of rotation:"),
+        vec!["normal", tr!("inversé", "reversed")],
+        0,
+    )? == 1
+    {
         b.invert = !b.invert;
     }
     let curve = ui::pick_index(
-        "Réponse :",
+        tr!("Réponse :", "Response:"),
         vec![
-            "linéaire",
-            "progressive (précise à faible vitesse)",
-            "rapide (réagit vite au début)",
+            tr!("linéaire", "linear"),
+            tr!(
+                "progressive (précise à faible vitesse)",
+                "progressive (precise at low speed)"
+            ),
+            tr!("rapide (réagit vite au début)", "fast (reacts quickly at first)"),
         ],
         if l.kind() == ControlKind::Trigger { 1 } else { 0 },
     )?;
@@ -653,7 +872,11 @@ fn axis_params(b: &mut Binding, l: &Learned) -> Result<()> {
         2 => Some(Curve::Logarithmic),
         _ => None,
     };
-    let max = ui::percent("Puissance maximale (%) :", 100.0, false)?;
+    let max = ui::percent(
+        tr!("Puissance maximale (%) :", "Maximum power (%):"),
+        100.0,
+        false,
+    )?;
     b.max = (max < 100.0).then_some(max);
     Ok(())
 }
@@ -662,9 +885,20 @@ fn apply_template(s: &mut Session, name: &str) -> Result<()> {
     let c = s.creation()?;
     match name {
         "train" => {
-            let motors = pick_channels(&c, "Moteur(s) du train :", &[ChannelKind::Motor], true)?;
-            let steps: u32 = ui::number("Nombre de crans par sens :", 5u32)?;
-            let (up, _) = s.learn("Commande pour ACCÉLÉRER d'un cran (ex. RB)…")?;
+            let motors = pick_channels(
+                &c,
+                tr!("Moteur(s) du train :", "Train motor(s):"),
+                &[ChannelKind::Motor],
+                true,
+            )?;
+            let steps: u32 = ui::number(
+                tr!("Nombre de crans par sens :", "Number of steps per direction:"),
+                5u32,
+            )?;
+            let (up, _) = s.learn(tr!(
+                "Commande pour ACCÉLÉRER d'un cran (ex. RB)…",
+                "Control to SPEED UP one step (e.g. RB)…"
+            ))?;
             s.add(Binding {
                 input: up,
                 target: targets(motors.clone()),
@@ -673,7 +907,10 @@ fn apply_template(s: &mut Session, name: &str) -> Result<()> {
                 steps: Some(steps),
                 ..Default::default()
             })?;
-            let (down, _) = s.learn("Commande pour RALENTIR d'un cran (ex. LB)…")?;
+            let (down, _) = s.learn(tr!(
+                "Commande pour RALENTIR d'un cran (ex. LB)…",
+                "Control to SLOW DOWN one step (e.g. LB)…"
+            ))?;
             s.add(Binding {
                 input: down,
                 target: targets(motors.clone()),
@@ -682,8 +919,9 @@ fn apply_template(s: &mut Session, name: &str) -> Result<()> {
                 steps: Some(steps),
                 ..Default::default()
             })?;
-            let (stop, _) = s.learn(&format!(
+            let (stop, _) = s.learn(&trf!(
                 "Commande d'ARRÊT DU TRAIN : {} seulement, crans remis à zéro (ex. X)…",
+                "TRAIN STOP control: {} only, steps reset to zero (e.g. X)…",
                 motors.join(", ")
             ))?;
             s.add(Binding {
@@ -693,18 +931,35 @@ fn apply_template(s: &mut Session, name: &str) -> Result<()> {
                 ..Default::default()
             })?;
             if ui::confirm(
-                "Conduite progressive aux gâchettes (une pour avancer, une pour reculer) ?",
+                tr!(
+                    "Conduite progressive aux gâchettes (une pour avancer, une pour reculer) ?",
+                    "Progressive driving with the triggers (one forward, one reverse)?"
+                ),
                 true,
             )? {
-                let (t, l) = s.learn("Gâchette pour AVANCER (ex. RT)…")?;
+                let (t, l) = s.learn(tr!(
+                    "Gâchette pour AVANCER (ex. RT)…",
+                    "Trigger to go FORWARD (e.g. RT)…"
+                ))?;
                 s.add(trigger_binding(t, &l, &motors, false))?;
-                let (t, l) = s.learn("Gâchette pour RECULER (ex. LT)…")?;
+                let (t, l) = s.learn(tr!(
+                    "Gâchette pour RECULER (ex. LT)…",
+                    "Trigger to go in REVERSE (e.g. LT)…"
+                ))?;
                 s.add(trigger_binding(t, &l, &motors, true))?;
             }
             let lights = channels(&c, &[ChannelKind::Light]);
-            if !lights.is_empty() && ui::confirm("Commandes pour les lumières ?", true)? {
+            if !lights.is_empty()
+                && ui::confirm(
+                    tr!("Commandes pour les lumières ?", "Controls for the lights?"),
+                    true,
+                )?
+            {
                 let lt = targets(lights.iter().map(|(n, _)| n.clone()).collect());
-                let (on, _) = s.learn("Commande pour ALLUMER / ÉTEINDRE (ex. A)…")?;
+                let (on, _) = s.learn(tr!(
+                    "Commande pour ALLUMER / ÉTEINDRE (ex. A)…",
+                    "Control to turn ON / OFF (e.g. A)…"
+                ))?;
                 s.add(Binding {
                     input: on,
                     target: lt.clone(),
@@ -712,8 +967,14 @@ fn apply_template(s: &mut Session, name: &str) -> Result<()> {
                     value: Some(100.0),
                     ..Default::default()
                 })?;
-                if ui::confirm("Régler l'intensité (+/−) ?", true)? {
-                    let (p, _) = s.learn("Commande pour AUGMENTER l'intensité (ex. croix haut)…")?;
+                if ui::confirm(
+                    tr!("Régler l'intensité (+/−) ?", "Adjust the brightness (+/−)?"),
+                    true,
+                )? {
+                    let (p, _) = s.learn(tr!(
+                        "Commande pour AUGMENTER l'intensité (ex. croix haut)…",
+                        "Control to INCREASE brightness (e.g. D-pad up)…"
+                    ))?;
                     s.add(Binding {
                         input: p,
                         target: lt.clone(),
@@ -721,7 +982,10 @@ fn apply_template(s: &mut Session, name: &str) -> Result<()> {
                         step: Some(20.0),
                         ..Default::default()
                     })?;
-                    let (m, _) = s.learn("Commande pour DIMINUER l'intensité (ex. croix bas)…")?;
+                    let (m, _) = s.learn(tr!(
+                        "Commande pour DIMINUER l'intensité (ex. croix bas)…",
+                        "Control to DECREASE brightness (e.g. D-pad down)…"
+                    ))?;
                     s.add(Binding {
                         input: m,
                         target: lt,
@@ -734,7 +998,12 @@ fn apply_template(s: &mut Session, name: &str) -> Result<()> {
             stop_all_binding(s)?;
         }
         "voiture" => {
-            let drive = pick_channels(&c, "Moteur(s) de propulsion :", &[ChannelKind::Motor], true)?;
+            let drive = pick_channels(
+                &c,
+                tr!("Moteur(s) de propulsion :", "Drive motor(s):"),
+                &[ChannelKind::Motor],
+                true,
+            )?;
             let steer_opts = channels(&c, &[ChannelKind::Servo, ChannelKind::Motor]);
             let steer = if steer_opts.len() > 1 {
                 let labels: Vec<String> = steer_opts
@@ -746,16 +1015,23 @@ fn apply_template(s: &mut Session, name: &str) -> Result<()> {
                     .position(|(_, k)| *k == ChannelKind::Servo)
                     .unwrap_or(steer_opts.len() - 1);
                 Some(
-                    steer_opts[ui::pick_index("Canal de direction :", labels, start)?]
-                        .0
-                        .clone(),
+                    steer_opts
+                        [ui::pick_index(tr!("Canal de direction :", "Steering channel:"), labels, start)?]
+                    .0
+                    .clone(),
                 )
             } else {
-                ui::warn("pas de second canal pour la direction");
+                ui::warn(tr!(
+                    "pas de second canal pour la direction",
+                    "no second channel for steering"
+                ));
                 None
             };
             let drive: Vec<String> = drive.into_iter().filter(|d| Some(d) != steer.as_ref()).collect();
-            let (fwd, lf) = s.learn("Commande pour AVANCER (ex. gâchette RT)…")?;
+            let (fwd, lf) = s.learn(tr!(
+                "Commande pour AVANCER (ex. gâchette RT)…",
+                "Control to go FORWARD (e.g. RT trigger)…"
+            ))?;
             let mut b = Binding {
                 input: fwd,
                 target: targets(drive.clone()),
@@ -774,7 +1050,10 @@ fn apply_template(s: &mut Session, name: &str) -> Result<()> {
                 });
             }
             s.add(b)?;
-            let (back, lb) = s.learn("Commande pour RECULER (ex. gâchette LT)…")?;
+            let (back, lb) = s.learn(tr!(
+                "Commande pour RECULER (ex. gâchette LT)…",
+                "Control to go in REVERSE (e.g. LT trigger)…"
+            ))?;
             let mut b = Binding {
                 input: back,
                 target: targets(drive),
@@ -797,8 +1076,10 @@ fn apply_template(s: &mut Session, name: &str) -> Result<()> {
             }
             s.add(b)?;
             if let Some(st) = steer {
-                let (turn, lt) =
-                    s.learn("Bouger la commande de direction vers la DROITE (ex. stick gauche)…")?;
+                let (turn, lt) = s.learn(tr!(
+                    "Bouger la commande de direction vers la DROITE (ex. stick gauche)…",
+                    "Move the steering control to the RIGHT (e.g. left stick)…"
+                ))?;
                 s.add(Binding {
                     input: turn,
                     target: Targets::One(st),
@@ -812,13 +1093,31 @@ fn apply_template(s: &mut Session, name: &str) -> Result<()> {
         "chenille" => {
             let motors = channels(&c, &[ChannelKind::Motor]);
             if motors.len() < 2 {
-                bail!("il faut deux moteurs (un par chenille)");
+                bail!(
+                    "{}",
+                    tr!(
+                        "il faut deux moteurs (un par chenille)",
+                        "two motors are needed (one per track)"
+                    )
+                );
             }
             let labels: Vec<String> = motors.iter().map(|(n, _)| n.clone()).collect();
-            let left = labels[ui::pick_index("Moteur de la chenille GAUCHE :", labels.clone(), 0)?].clone();
-            let right = labels[ui::pick_index("Moteur de la chenille DROITE :", labels.clone(), 1)?].clone();
-            let (li, ll) =
-                s.learn("Pousser vers l'AVANT la commande de la chenille gauche (ex. stick gauche)…")?;
+            let left = labels[ui::pick_index(
+                tr!("Moteur de la chenille GAUCHE :", "LEFT track motor:"),
+                labels.clone(),
+                0,
+            )?]
+            .clone();
+            let right = labels[ui::pick_index(
+                tr!("Moteur de la chenille DROITE :", "RIGHT track motor:"),
+                labels.clone(),
+                1,
+            )?]
+            .clone();
+            let (li, ll) = s.learn(tr!(
+                "Pousser vers l'AVANT la commande de la chenille gauche (ex. stick gauche)…",
+                "Push the left track control FORWARD (e.g. left stick)…"
+            ))?;
             s.add(Binding {
                 input: li,
                 target: Targets::One(left),
@@ -826,8 +1125,10 @@ fn apply_template(s: &mut Session, name: &str) -> Result<()> {
                 invert: ll.value < 0.0,
                 ..Default::default()
             })?;
-            let (ri, rl) =
-                s.learn("Pousser vers l'AVANT la commande de la chenille droite (ex. stick droit)…")?;
+            let (ri, rl) = s.learn(tr!(
+                "Pousser vers l'AVANT la commande de la chenille droite (ex. stick droit)…",
+                "Push the right track control FORWARD (e.g. right stick)…"
+            ))?;
             s.add(Binding {
                 input: ri,
                 target: Targets::One(right),
@@ -837,7 +1138,13 @@ fn apply_template(s: &mut Session, name: &str) -> Result<()> {
             })?;
             stop_all_binding(s)?;
         }
-        other => bail!("modèle inconnu : {other} (train, voiture, chenille)"),
+        other => bail!(
+            "{}",
+            trf!(
+                "modèle inconnu : {other} (train, voiture, chenille)",
+                "unknown template: {other} (train, voiture, chenille)"
+            )
+        ),
     }
     Ok(())
 }
@@ -868,12 +1175,21 @@ fn stop_all_binding(s: &mut Session) -> Result<()> {
         .map(|(n, _)| n)
         .collect();
     let all = if all.is_empty() {
-        "tous les canaux".to_string()
+        tr!("tous les canaux", "all channels").to_string()
     } else {
         all.join(", ")
     };
-    if ui::confirm(&format!("Ajouter une commande d'ARRÊT GÉNÉRAL ({all}) ?"), true)? {
-        let (i, _) = s.learn(&format!("Commande d'ARRÊT GÉNÉRAL : {all} (ex. Y)…"))?;
+    if ui::confirm(
+        &trf!(
+            "Ajouter une commande d'ARRÊT GÉNÉRAL ({all}) ?",
+            "Add an EMERGENCY STOP control ({all})?"
+        ),
+        true,
+    )? {
+        let (i, _) = s.learn(&trf!(
+            "Commande d'ARRÊT GÉNÉRAL : {all} (ex. Y)…",
+            "EMERGENCY STOP control: {all} (e.g. Y)…"
+        ))?;
         s.add(Binding {
             input: i,
             action: Some(Action::StopAll),
@@ -884,10 +1200,22 @@ fn stop_all_binding(s: &mut Session) -> Result<()> {
 }
 
 fn profile_switch(s: &mut Session) -> Result<()> {
-    ui::info("combinaison : maintenir une commande (ex. bouton Xbox) et appuyer sur une autre");
-    let (m, lm) = s.learn("Appuyer sur la commande À MAINTENIR (ex. bouton Xbox)…")?;
-    let (n, ln) = s.learn("Commande « profil SUIVANT » (ex. croix droite)…")?;
-    let (p, lp) = s.learn("Commande « profil PRÉCÉDENT » (ex. croix gauche)…")?;
+    ui::info(tr!(
+        "combinaison : maintenir une commande (ex. bouton Xbox) et appuyer sur une autre",
+        "combination: hold one control (e.g. Xbox button) and press another"
+    ));
+    let (m, lm) = s.learn(tr!(
+        "Appuyer sur la commande À MAINTENIR (ex. bouton Xbox)…",
+        "Press the control to HOLD (e.g. Xbox button)…"
+    ))?;
+    let (n, ln) = s.learn(tr!(
+        "Commande « profil SUIVANT » (ex. croix droite)…",
+        "“NEXT profile” control (e.g. D-pad right)…"
+    ))?;
+    let (p, lp) = s.learn(tr!(
+        "Commande « profil PRÉCÉDENT » (ex. croix gauche)…",
+        "“PREVIOUS profile” control (e.g. D-pad left)…"
+    ))?;
     let alias = m.split(':').next().unwrap_or("any").to_string();
     let _ = (ln, lp);
     let next = format!(
@@ -901,8 +1229,9 @@ fn profile_switch(s: &mut Session) -> Result<()> {
         p.split_once(':').map(|x| x.1).unwrap_or(&p)
     );
     s.doc.set_profile_switch(&next, &prev);
-    ui::ok(format!(
+    ui::ok(trf!(
         "profil suivant : {}, précédent : {}",
+        "next profile: {}, previous: {}",
         input_label(&next),
         input_label(&prev)
     ));
@@ -923,7 +1252,13 @@ fn test(s: &mut Session) -> Result<()> {
         },
     )?;
     let watch = client::background::<_, OutputsSnapshot>(method::OUTPUT_WATCH, ())?;
-    println!("Les moteurs réagissent à la manette. Entrée pour terminer le test.");
+    println!(
+        "{}",
+        tr!(
+            "Les moteurs réagissent à la manette. Entrée pour terminer le test.",
+            "Motors react to the controller. Enter to end the test."
+        )
+    );
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stop2 = stop.clone();
     let printer = std::thread::spawn(move || {
@@ -954,9 +1289,17 @@ fn test(s: &mut Session) -> Result<()> {
     // Réglage rapide du sens des moteurs.
     let c = s.creation()?;
     let motors = channels(&c, &[ChannelKind::Motor, ChannelKind::Servo]);
-    if !motors.is_empty() && ui::confirm("Un moteur tourne-t-il à l'envers ?", false)? {
+    if !motors.is_empty()
+        && ui::confirm(
+            tr!(
+                "Un moteur tourne-t-il à l'envers ?",
+                "Does a motor turn the wrong way?"
+            ),
+            false,
+        )?
+    {
         let labels: Vec<String> = motors.iter().map(|(n, _)| n.clone()).collect();
-        for i in ui::pick_many("Moteur(s) à inverser :", labels, &[])? {
+        for i in ui::pick_many(tr!("Moteur(s) à inverser :", "Motor(s) to reverse:"), labels, &[])? {
             let (hub, port) = motors[i].0.split_once(':').unwrap();
             let cur = c.hubs[hub]
                 .channels
@@ -967,24 +1310,33 @@ fn test(s: &mut Session) -> Result<()> {
                 .set_channel_field(hub, port, "invert", if cur { None } else { Some(true.into()) })?;
         }
         s.save()?;
-        ui::ok("sens mis à jour");
+        ui::ok(tr!("sens mis à jour", "direction updated"));
     }
     Ok(())
 }
 
 fn print_bindings(c: &Creation, profile: &str) {
     let Some(p) = c.profiles.get(profile) else {
-        ui::warn(format!("profil « {profile} » introuvable"));
+        ui::warn(trf!(
+            "profil « {profile} » introuvable",
+            "profile “{profile}” not found"
+        ));
         return;
     };
     if let Some(i) = &p.inherit {
-        println!("{}", ui::dim(format!("hérite de « {i} »")));
+        println!("{}", ui::dim(trf!("hérite de « {i} »", "inherits from “{i}”")));
     }
     if let Some(m) = p.max {
-        println!("{}", ui::dim(format!("sorties bridées à {m} %")));
+        println!(
+            "{}",
+            ui::dim(trf!("sorties bridées à {m} %", "outputs limited to {m}%"))
+        );
     }
     if p.bindings.is_empty() {
-        ui::info("aucune association (`brickctl map`)");
+        ui::info(tr!(
+            "aucune association (`brickctl map`)",
+            "no binding (`brickctl map`)"
+        ));
     }
     for (i, b) in p.bindings.iter().enumerate() {
         println!("{:>3}. {}", i + 1, describe_binding(b));
@@ -994,11 +1346,16 @@ fn print_bindings(c: &Creation, profile: &str) {
 fn profile_of(c: &Creation, p: Option<String>) -> Result<String> {
     match p {
         Some(p) if c.profiles.contains_key(&p) => Ok(p),
-        Some(p) => bail!("profil « {p} » introuvable"),
-        None => c
-            .default_profile()
-            .map(str::to_owned)
-            .ok_or_else(|| anyhow!("aucun profil (`brickctl map`)")),
+        Some(p) => bail!(
+            "{}",
+            trf!("profil « {p} » introuvable", "profile “{p}” not found")
+        ),
+        None => c.default_profile().map(str::to_owned).ok_or_else(|| {
+            anyhow!(
+                "{}",
+                tr!("aucun profil (`brickctl map`)", "no profile (`brickctl map`)")
+            )
+        }),
     }
 }
 
@@ -1014,7 +1371,7 @@ pub fn binding(creation: Option<String>, cmd: BindingCmd) -> Result<()> {
             let mut s = open_session(creation, profile)?;
             if free_binding(&mut s)? {
                 s.save()?;
-                ui::ok("association enregistrée");
+                ui::ok(tr!("association enregistrée", "binding saved"));
             }
             Ok(())
         }
@@ -1024,16 +1381,16 @@ pub fn binding(creation: Option<String>, cmd: BindingCmd) -> Result<()> {
             let c = d.creation()?;
             let p = profile_of(&c, profile)?;
             if n == 0 {
-                bail!("numéro à partir de 1");
+                bail!("{}", tr!("numéro à partir de 1", "number starting at 1"));
             }
             let desc = c.profiles[&p]
                 .bindings
                 .get(n - 1)
                 .map(describe_binding)
-                .ok_or_else(|| anyhow!("pas d'association n° {n}"))?;
+                .ok_or_else(|| anyhow!("{}", trf!("pas d'association n° {n}", "no binding #{n}")))?;
             d.remove_binding(&p, n - 1)?;
             cmd_creation::print_issues(&d.save()?);
-            ui::ok(format!("supprimée : {desc}"));
+            ui::ok(trf!("supprimée : {desc}", "deleted: {desc}"));
             Ok(())
         }
     }
@@ -1054,23 +1411,24 @@ pub fn profile(creation: Option<String>, cmd: ProfileCmd) -> Result<()> {
                 } else {
                     " "
                 };
-                let mut extra = vec![format!("{} association(s)", p.bindings.len())];
+                let mut extra = vec![trf!("{} association(s)", "{} binding(s)", p.bindings.len())];
                 if p.default {
-                    extra.push("par défaut".into());
+                    extra.push(tr!("par défaut", "default").into());
                 }
                 if let Some(i) = &p.inherit {
-                    extra.push(format!("hérite de {i}"));
+                    extra.push(trf!("hérite de {i}", "inherits from {i}"));
                 }
                 if let Some(m) = p.max {
-                    extra.push(format!("max {m} %"));
+                    extra.push(trf!("max {m} %", "max {m}%"));
                 }
                 println!("{mark} {n:<16} {}", ui::dim(extra.join(", ")));
             }
             if let (Some(n), Some(p)) = (&c.profile_switch.next, &c.profile_switch.prev) {
                 println!(
                     "{}",
-                    ui::dim(format!(
+                    ui::dim(trf!(
                         "changement à la manette : {} / {}",
+                        "switch from the controller: {} / {}",
                         input_label(n),
                         input_label(p)
                     ))
@@ -1080,7 +1438,7 @@ pub fn profile(creation: Option<String>, cmd: ProfileCmd) -> Result<()> {
         }
         ProfileCmd::Use { name } => {
             let _: serde_json::Value = client::call(method::PROFILE_USE, Named { name: name.clone() })?;
-            ui::ok(format!("profil « {name} » actif"));
+            ui::ok(trf!("profil « {name} » actif", "profile “{name}” active"));
             Ok(())
         }
         ProfileCmd::New { name, inherit, max } => {
@@ -1088,7 +1446,10 @@ pub fn profile(creation: Option<String>, cmd: ProfileCmd) -> Result<()> {
             let mut d = Doc::load(&cname)?;
             let c = d.creation()?;
             if !brick_core::config::valid_name(&name) || c.profiles.contains_key(&name) {
-                bail!("nom invalide ou déjà utilisé");
+                bail!(
+                    "{}",
+                    tr!("nom invalide ou déjà utilisé", "invalid name or already in use")
+                );
             }
             d.ensure_profile(&name, c.profiles.is_empty());
             if let Some(i) = inherit {
@@ -1098,7 +1459,7 @@ pub fn profile(creation: Option<String>, cmd: ProfileCmd) -> Result<()> {
                 d.set_profile_field(&name, "max", Some(toml_edit::value(m as f64)))?;
             }
             cmd_creation::print_issues(&d.save()?);
-            ui::ok(format!("profil « {name} » créé"));
+            ui::ok(trf!("profil « {name} » créé", "profile “{name}” created"));
             Ok(())
         }
         ProfileCmd::Default { name } => {
@@ -1106,13 +1467,19 @@ pub fn profile(creation: Option<String>, cmd: ProfileCmd) -> Result<()> {
             let mut d = Doc::load(&cname)?;
             let c = d.creation()?;
             if !c.profiles.contains_key(&name) {
-                bail!("profil « {name} » introuvable");
+                bail!(
+                    "{}",
+                    trf!("profil « {name} » introuvable", "profile “{name}” not found")
+                );
             }
             for p in c.profiles.keys() {
                 d.set_profile_field(p, "default", (p == &name).then(|| toml_edit::value(true)))?;
             }
             cmd_creation::print_issues(&d.save()?);
-            ui::ok(format!("« {name} » est le profil de démarrage"));
+            ui::ok(trf!(
+                "« {name} » est le profil de démarrage",
+                "“{name}” is the startup profile"
+            ));
             Ok(())
         }
         ProfileCmd::Rm { name } => {
@@ -1123,13 +1490,22 @@ pub fn profile(creation: Option<String>, cmd: ProfileCmd) -> Result<()> {
                 .values()
                 .any(|p| p.inherit.as_deref() == Some(name.as_str()))
             {
-                bail!("d'autres profils héritent de « {name} »");
+                bail!(
+                    "{}",
+                    trf!(
+                        "d'autres profils héritent de « {name} »",
+                        "other profiles inherit from “{name}”"
+                    )
+                );
             }
             if !d.remove_profile(&name) {
-                bail!("profil « {name} » introuvable");
+                bail!(
+                    "{}",
+                    trf!("profil « {name} » introuvable", "profile “{name}” not found")
+                );
             }
             cmd_creation::print_issues(&d.save()?);
-            ui::ok(format!("profil « {name} » supprimé"));
+            ui::ok(trf!("profil « {name} » supprimé", "profile “{name}” deleted"));
             Ok(())
         }
         ProfileCmd::Switch => {
@@ -1144,7 +1520,7 @@ pub fn profile(creation: Option<String>, cmd: ProfileCmd) -> Result<()> {
 pub fn template(creation: Option<String>, cmd: TemplateCmd) -> Result<()> {
     match cmd {
         TemplateCmd::List => {
-            for (n, d) in TEMPLATES {
+            for (n, d) in templates() {
                 println!("{n:<10} {d}");
             }
             Ok(())
@@ -1164,22 +1540,37 @@ pub fn sequence(creation: Option<String>, cmd: SequenceCmd) -> Result<()> {
         SequenceCmd::List => {
             let c = brick_core::config::load_creation(&cmd_creation::resolve(creation)?)?;
             if c.sequences.is_empty() {
-                ui::info("aucune séquence (`brickctl sequence new`)");
+                ui::info(tr!(
+                    "aucune séquence (`brickctl sequence new`)",
+                    "no sequence (`brickctl sequence new`)"
+                ));
             }
             for (n, s) in &c.sequences {
                 let total: u64 = s.steps.iter().map(|x| x.duration_ms).sum();
                 println!(
-                    "{n:<16} {} étape(s), {:.1} s{}",
-                    s.steps.len(),
-                    total as f64 / 1000.0,
-                    if s.repeat { ", en boucle" } else { "" }
+                    "{}",
+                    trf!(
+                        "{n:<16} {} étape(s), {:.1} s{}",
+                        "{n:<16} {} step(s), {:.1} s{}",
+                        s.steps.len(),
+                        total as f64 / 1000.0,
+                        if s.repeat {
+                            tr!(", en boucle", ", looping")
+                        } else {
+                            ""
+                        }
+                    )
                 );
                 for st in &s.steps {
                     println!(
-                        "    {} → {} % pendant {} ms",
-                        st.target.list().join(", "),
-                        st.value,
-                        st.duration_ms
+                        "{}",
+                        trf!(
+                            "    {} → {} % pendant {} ms",
+                            "    {} → {}% for {} ms",
+                            st.target.list().join(", "),
+                            st.value,
+                            st.duration_ms
+                        )
                     );
                 }
             }
@@ -1192,22 +1583,27 @@ pub fn sequence(creation: Option<String>, cmd: SequenceCmd) -> Result<()> {
             let taken: Vec<String> = c.sequences.keys().cloned().collect();
             let name = match name {
                 Some(n) => n,
-                None => ui::name("Nom de la séquence :", "", &taken)?,
+                None => ui::name(tr!("Nom de la séquence :", "Sequence name:"), "", &taken)?,
             };
             let mut seq = Sequence {
-                repeat: ui::confirm("Rejouer en boucle ?", false)?,
+                repeat: ui::confirm(tr!("Rejouer en boucle ?", "Repeat in a loop?"), false)?,
                 steps: vec![],
             };
             loop {
-                let t = pick_channels(&c, "Canaux de l'étape :", &[], false)?;
-                let value = ui::percent("Valeur (%, 0 = arrêt) :", 50.0, true)?;
-                let ms: u64 = ui::number("Durée (ms) :", 1000u64)?;
+                let t = pick_channels(
+                    &c,
+                    tr!("Canaux de l'étape :", "Channels of the step:"),
+                    &[],
+                    false,
+                )?;
+                let value = ui::percent(tr!("Valeur (%, 0 = arrêt) :", "Value (%, 0 = stop):"), 50.0, true)?;
+                let ms: u64 = ui::number(tr!("Durée (ms) :", "Duration (ms):"), 1000u64)?;
                 seq.steps.push(SequenceStep {
                     target: targets(t),
                     value,
                     duration_ms: ms,
                 });
-                if !ui::confirm("Ajouter une étape ?", true)? {
+                if !ui::confirm(tr!("Ajouter une étape ?", "Add a step?"), true)? {
                     break;
                 }
             }
@@ -1219,22 +1615,23 @@ pub fn sequence(creation: Option<String>, cmd: SequenceCmd) -> Result<()> {
             });
             section
                 .as_table_mut()
-                .ok_or_else(|| anyhow!("`sequences` illisible"))?
+                .ok_or_else(|| anyhow!("{}", tr!("`sequences` illisible", "`sequences` is unreadable")))?
                 .insert(&name, toml_edit::Item::Table(t));
             cmd_creation::print_issues(&d.save()?);
-            ui::ok(format!(
-                "séquence « {name} » créée ; l'associer à un bouton : `brickctl binding add`"
+            ui::ok(trf!(
+                "séquence « {name} » créée ; l'associer à un bouton : `brickctl binding add`",
+                "sequence “{name}” created; bind it to a button: `brickctl binding add`"
             ));
             Ok(())
         }
         SequenceCmd::Run { name } => {
             let _: serde_json::Value = client::call(method::SEQUENCE_RUN, Named { name: name.clone() })?;
-            ui::ok(format!("séquence « {name} » lancée"));
+            ui::ok(trf!("séquence « {name} » lancée", "sequence “{name}” started"));
             Ok(())
         }
         SequenceCmd::Stop => {
             let _: serde_json::Value = client::call(method::SEQUENCE_STOP, ())?;
-            ui::ok("séquences arrêtées");
+            ui::ok(tr!("séquences arrêtées", "sequences stopped"));
             Ok(())
         }
         SequenceCmd::Rm { name } => {
@@ -1248,7 +1645,13 @@ pub fn sequence(creation: Option<String>, cmd: SequenceCmd) -> Result<()> {
                 .filter(|b| b.sequence.as_deref() == Some(name.as_str()))
                 .count();
             if uses > 0 {
-                bail!("{uses} association(s) utilisent cette séquence : les supprimer d'abord");
+                bail!(
+                    "{}",
+                    trf!(
+                        "{uses} association(s) utilisent cette séquence : les supprimer d'abord",
+                        "{uses} binding(s) use this sequence: delete them first"
+                    )
+                );
             }
             let removed = d
                 .doc
@@ -1257,10 +1660,13 @@ pub fn sequence(creation: Option<String>, cmd: SequenceCmd) -> Result<()> {
                 .and_then(|t| t.remove(&name))
                 .is_some();
             if !removed {
-                bail!("séquence « {name} » introuvable");
+                bail!(
+                    "{}",
+                    trf!("séquence « {name} » introuvable", "sequence “{name}” not found")
+                );
             }
             cmd_creation::print_issues(&d.save()?);
-            ui::ok(format!("séquence « {name} » supprimée"));
+            ui::ok(trf!("séquence « {name} » supprimée", "sequence “{name}” deleted"));
             Ok(())
         }
     }

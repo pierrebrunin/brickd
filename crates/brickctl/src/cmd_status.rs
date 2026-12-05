@@ -16,41 +16,61 @@ pub fn fetch() -> Result<Status> {
 
 pub fn status() -> Result<()> {
     let s = fetch()?;
-    println!("brickd {} — {}", s.version, "en marche".green());
+    println!("brickd {} — {}", s.version, tr!("en marche", "running").green());
     match (&s.creation, &s.creation_error) {
         (None, _) => {
-            ui::warn("aucune création active (`brickctl creation use <nom>` ou `brickctl setup`)");
+            ui::warn(tr!(
+                "aucune création active (`brickctl creation use <nom>` ou `brickctl setup`)",
+                "no active creation (`brickctl creation use <name>` or `brickctl setup`)"
+            ));
         }
         (Some(c), Some(e)) => {
-            ui::fail(format!("création « {c} » non chargée : {e}"));
+            ui::fail(trf!(
+                "création « {c} » non chargée : {e}",
+                "creation “{c}” not loaded: {e}"
+            ));
         }
         (Some(c), None) => {
             println!(
-                "Création : {}   Profil : {}{}",
-                c.clone().bold(),
-                s.profile.clone().unwrap_or_else(|| "-".into()).bold(),
-                if s.profiles.len() > 1 {
-                    ui::dim(format!("  (profils : {})", s.profiles.join(", ")))
-                } else {
-                    String::new()
-                }
+                "{}",
+                trf!(
+                    "Création : {}   Profil : {}{}",
+                    "Creation: {}   Profile: {}{}",
+                    c.clone().bold(),
+                    s.profile.clone().unwrap_or_else(|| "-".into()).bold(),
+                    if s.profiles.len() > 1 {
+                        ui::dim(trf!(
+                            "  (profils : {})",
+                            "  (profiles: {})",
+                            s.profiles.join(", ")
+                        ))
+                    } else {
+                        String::new()
+                    }
+                )
             );
         }
     }
     if s.paused {
-        ui::warn("pilotage suspendu (un assistant est en cours)");
+        ui::warn(tr!(
+            "pilotage suspendu (un assistant est en cours)",
+            "control suspended (a wizard is running)"
+        ));
     }
     if !s.hubs.is_empty() {
-        ui::title("Hubs");
+        ui::title(tr!("Hubs", "Hubs"));
         for h in &s.hubs {
             let state = match h.state {
                 brick_core::ipc::LinkState::Connected => h.state.label().green().to_string(),
                 brick_core::ipc::LinkState::Error => h.state.label().red().to_string(),
                 _ => h.state.label().yellow().to_string(),
             };
-            let mut batt = h.battery.map(|b| format!("batterie {b} %")).unwrap_or_default();
+            let mut batt = h
+                .battery
+                .map(|b| trf!("batterie {b} %", "battery {b}%"))
+                .unwrap_or_default();
             if let Some(fw) = &h.firmware {
-                batt.push_str(&ui::dim(format!("  firmware {fw}")));
+                batt.push_str(&ui::dim(trf!("  firmware {fw}", "  firmware {fw}")));
             }
             println!(
                 "  {:<12} {:<28} {:<17} {:<12} {} {}",
@@ -65,23 +85,27 @@ pub fn status() -> Result<()> {
                 println!(
                     "  {:<12} {}",
                     "",
-                    ui::dim(format!("port {} : {}", d.port, d.label))
+                    ui::dim(trf!("port {} : {}", "port {}: {}", d.port, d.label))
                 );
             }
             if let Some(e) = &h.last_error
                 && h.state != brick_core::ipc::LinkState::Connected
             {
-                println!("  {:<12} {}", "", ui::dim(format!("dernière erreur : {e}")));
+                println!(
+                    "  {:<12} {}",
+                    "",
+                    ui::dim(trf!("dernière erreur : {e}", "last error: {e}"))
+                );
             }
         }
     }
     if !s.controllers.is_empty() {
-        ui::title("Manettes");
+        ui::title(tr!("Manettes", "Controllers"));
         for c in &s.controllers {
             let state = if c.connected {
-                "connectée".green().to_string()
+                tr!("connectée", "connected").green().to_string()
             } else {
-                "absente".yellow().to_string()
+                tr!("absente", "absent").yellow().to_string()
             };
             println!(
                 "  {:<12} {:<28} {}  {}",
@@ -95,18 +119,26 @@ pub fn status() -> Result<()> {
     if !s.other_gamepads.is_empty() {
         println!(
             "  {}",
-            ui::dim(format!(
+            ui::dim(trf!(
                 "autres manettes connectées : {}",
+                "other connected controllers: {}",
                 s.other_gamepads.join(", ")
             ))
         );
     }
     if !s.sequences.is_empty() {
-        println!("Séquences en cours : {}", s.sequences.join(", "));
+        println!(
+            "{}",
+            trf!(
+                "Séquences en cours : {}",
+                "Running sequences: {}",
+                s.sequences.join(", ")
+            )
+        );
     }
     let warnings: Vec<_> = s.issues.iter().filter(|i| !i.error).collect();
     if !warnings.is_empty() {
-        ui::title("Avertissements");
+        ui::title(tr!("Avertissements", "Warnings"));
         for w in warnings {
             ui::warn(&w.message);
         }
@@ -124,7 +156,7 @@ pub fn monitor() -> Result<()> {
     let mut paused = false;
     let mut input_state: BTreeMap<(String, String), f32> = BTreeMap::new();
     let mut stdout = std::io::stdout();
-    println!("{}", ui::dim("Ctrl-C pour quitter"));
+    println!("{}", ui::dim(tr!("Ctrl-C pour quitter", "Ctrl-C to quit")));
     loop {
         while let Ok(o) = outputs.rx.try_recv() {
             values = o.values;
@@ -147,12 +179,13 @@ pub fn monitor() -> Result<()> {
         }
         let mut out = String::new();
         out.push_str("\x1b[H\x1b[2J");
-        out.push_str(&format!(
+        out.push_str(&trf!(
             "brickd — création {}  profil {}{}\n\n",
+            "brickd — creation {}  profile {}{}\n\n",
             status.creation.clone().unwrap_or_else(|| "-".into()).bold(),
             profile.clone().unwrap_or_else(|| "-".into()).bold(),
             if paused {
-                "  (suspendu)".yellow().to_string()
+                tr!("  (suspendu)", "  (suspended)").yellow().to_string()
             } else {
                 String::new()
             }
@@ -171,9 +204,12 @@ pub fn monitor() -> Result<()> {
         for (c, v) in &values {
             out.push_str(&format!("  {:<14} {} {:>5.0} %\n", c, ui::bar(*v, 30), v * 100.0));
         }
-        out.push_str(&"\nEntrées\n".bold().to_string());
+        out.push_str(&tr!("\nEntrées\n", "\nInputs\n").bold().to_string());
         if input_state.is_empty() {
-            out.push_str(&format!("  {}\n", ui::dim("(aucune commande active)")));
+            out.push_str(&format!(
+                "  {}\n",
+                ui::dim(tr!("(aucune commande active)", "(no active control)"))
+            ));
         }
         for ((ctrl, control), v) in &input_state {
             out.push_str(&format!(
@@ -183,7 +219,10 @@ pub fn monitor() -> Result<()> {
                 v
             ));
         }
-        out.push_str(&format!("\n{}\n", ui::dim("Ctrl-C pour quitter")));
+        out.push_str(&format!(
+            "\n{}\n",
+            ui::dim(tr!("Ctrl-C pour quitter", "Ctrl-C to quit"))
+        ));
         stdout.write_all(out.as_bytes())?;
         stdout.flush()?;
         std::thread::sleep(Duration::from_millis(100));

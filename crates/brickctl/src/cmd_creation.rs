@@ -46,7 +46,13 @@ pub enum CreationCmd {
 pub fn resolve(opt: Option<String>) -> Result<String> {
     if let Some(n) = opt {
         if !Doc::exists(&n) {
-            bail!("création « {n} » introuvable (`brickctl creation list`)");
+            bail!(
+                "{}",
+                trf!(
+                    "création « {n} » introuvable (`brickctl creation list`)",
+                    "creation “{n}” not found (`brickctl creation list`)"
+                )
+            );
         }
         return Ok(n);
     }
@@ -58,11 +64,14 @@ pub fn resolve(opt: Option<String>) -> Result<String> {
     let all = config::list_creations();
     match all.len() {
         0 => {
-            ui::info("aucune création pour l'instant : on en crée une");
+            ui::info(tr!(
+                "aucune création pour l'instant : on en crée une",
+                "no creation yet: let's create one"
+            ));
             create_interactive(None)
         }
         1 => Ok(all[0].clone()),
-        _ => ui::pick("Quelle création ?", all),
+        _ => ui::pick(tr!("Quelle création ?", "Which creation?"), all),
     }
 }
 
@@ -72,21 +81,42 @@ pub fn create_interactive(name: Option<String>) -> Result<String> {
     let name = match name {
         Some(n) => {
             if !config::valid_name(&n) {
-                bail!("nom invalide : lettres, chiffres, - et _");
+                bail!(
+                    "{}",
+                    tr!(
+                        "nom invalide : lettres, chiffres, - et _",
+                        "invalid name: letters, digits, - and _"
+                    )
+                );
             }
             if existing.contains(&n) {
-                bail!("la création « {n} » existe déjà");
+                bail!(
+                    "{}",
+                    trf!("la création « {n} » existe déjà", "creation “{n}” already exists")
+                );
             }
             n
         }
-        None => ui::name("Nom de la création (ex. train, camion) :", "", &existing)?,
+        None => ui::name(
+            tr!(
+                "Nom de la création (ex. train, camion) :",
+                "Creation name (e.g. train, truck):"
+            ),
+            "",
+            &existing,
+        )?,
     };
-    let description = ui::text("Description (facultatif) :", "")?;
+    let description = ui::text(tr!("Description (facultatif) :", "Description (optional):"), "")?;
     let d = Doc::new(&name, &description);
     d.save()?;
-    ui::ok(format!("création « {name} » créée"));
+    ui::ok(trf!("création « {name} » créée", "creation “{name}” created"));
     let active = cmd_status::fetch().ok().and_then(|s| s.creation);
-    if active.is_none() || ui::confirm(&format!("Piloter « {name} » maintenant ?"), true)? {
+    if active.is_none()
+        || ui::confirm(
+            &trf!("Piloter « {name} » maintenant ?", "Control “{name}” now?"),
+            true,
+        )?
+    {
         activate(&name)?;
     }
     Ok(name)
@@ -100,8 +130,14 @@ pub fn activate(name: &str) -> Result<()> {
         },
     )?;
     match s.creation_error {
-        Some(e) => ui::warn(format!("« {name} » activée mais non chargée : {e}")),
-        None => ui::ok(format!("« {name} » est la création active")),
+        Some(e) => ui::warn(trf!(
+            "« {name} » activée mais non chargée : {e}",
+            "“{name}” activated but not loaded: {e}"
+        )),
+        None => ui::ok(trf!(
+            "« {name} » est la création active",
+            "“{name}” is the active creation"
+        )),
     }
     Ok(())
 }
@@ -122,7 +158,10 @@ pub fn run(cmd: CreationCmd) -> Result<()> {
             let active = cmd_status::fetch().ok().and_then(|s| s.creation);
             let all = config::list_creations();
             if all.is_empty() {
-                ui::info("aucune création (`brickctl creation new`)");
+                ui::info(tr!(
+                    "aucune création (`brickctl creation new`)",
+                    "no creation (`brickctl creation new`)"
+                ));
             }
             for n in all {
                 let mark = if active.as_deref() == Some(n.as_str()) {
@@ -132,7 +171,7 @@ pub fn run(cmd: CreationCmd) -> Result<()> {
                 };
                 let desc = config::load_creation(&n)
                     .map(|c| c.description)
-                    .unwrap_or_else(|e| format!("(illisible : {e})"));
+                    .unwrap_or_else(|e| trf!("(illisible : {e})", "(unreadable: {e})"));
                 println!("{mark} {n:<16} {}", ui::dim(desc));
             }
             Ok(())
@@ -141,7 +180,10 @@ pub fn run(cmd: CreationCmd) -> Result<()> {
         CreationCmd::Use { name } => activate(&name),
         CreationCmd::None => {
             let _: Status = client::call(method::CREATION_USE, UseCreation { name: None })?;
-            ui::ok("plus aucune création active : les moteurs ne sont plus pilotés");
+            ui::ok(tr!(
+                "plus aucune création active : les moteurs ne sont plus pilotés",
+                "no active creation any more: motors are no longer controlled"
+            ));
             Ok(())
         }
         CreationCmd::Show { name } => {
@@ -154,21 +196,30 @@ pub fn run(cmd: CreationCmd) -> Result<()> {
             let c = config::load_creation(&n)?;
             let issues = c.validate();
             if issues.is_empty() {
-                ui::ok(format!("« {n} » : aucun problème"));
+                ui::ok(trf!("« {n} » : aucun problème", "“{n}”: no problem"));
             }
             print_issues(&issues);
             if issues.iter().any(|i| i.error) {
-                bail!("la création contient des erreurs");
+                bail!(
+                    "{}",
+                    tr!("la création contient des erreurs", "the creation contains errors")
+                );
             }
             Ok(())
         }
         CreationCmd::Edit { name } => edit(&resolve(name)?),
         CreationCmd::Rm { name } => {
-            if !ui::confirm(&format!("Supprimer définitivement « {name} » ?"), false)? {
+            if !ui::confirm(
+                &trf!(
+                    "Supprimer définitivement « {name} » ?",
+                    "Permanently delete “{name}”?"
+                ),
+                false,
+            )? {
                 return Ok(());
             }
             let _: serde_json::Value = client::call(method::CREATION_DELETE, Named { name: name.clone() })?;
-            ui::ok(format!("« {name} » supprimée"));
+            ui::ok(trf!("« {name} » supprimée", "“{name}” deleted"));
             Ok(())
         }
         CreationCmd::Export { name, file } => {
@@ -177,15 +228,15 @@ pub fn run(cmd: CreationCmd) -> Result<()> {
             match file {
                 Some(f) => {
                     std::fs::write(&f, text)?;
-                    ui::ok(format!("exportée dans {}", f.display()));
+                    ui::ok(trf!("exportée dans {}", "exported to {}", f.display()));
                 }
                 None => print!("{text}"),
             }
             Ok(())
         }
         CreationCmd::Import { file, name } => {
-            let text =
-                std::fs::read_to_string(&file).with_context(|| format!("lecture de {}", file.display()))?;
+            let text = std::fs::read_to_string(&file)
+                .with_context(|| trf!("lecture de {}", "reading {}", file.display()))?;
             let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| anyhow!("{e}"))?;
             let name = match name {
                 Some(n) => n,
@@ -193,9 +244,24 @@ pub fn run(cmd: CreationCmd) -> Result<()> {
                     .get("name")
                     .and_then(|v| v.as_str())
                     .map(str::to_owned)
-                    .ok_or_else(|| anyhow!("le fichier n'a pas de champ `name` : utiliser --name"))?,
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "{}",
+                            tr!(
+                                "le fichier n'a pas de champ `name` : utiliser --name",
+                                "the file has no `name` field: use --name"
+                            )
+                        )
+                    })?,
             };
-            if Doc::exists(&name) && !ui::confirm(&format!("« {name} » existe déjà. La remplacer ?"), false)?
+            if Doc::exists(&name)
+                && !ui::confirm(
+                    &trf!(
+                        "« {name} » existe déjà. La remplacer ?",
+                        "“{name}” already exists. Replace it?"
+                    ),
+                    false,
+                )?
             {
                 return Ok(());
             }
@@ -205,7 +271,7 @@ pub fn run(cmd: CreationCmd) -> Result<()> {
                 doc,
             };
             print_issues(&d.save()?);
-            ui::ok(format!("« {name} » importée"));
+            ui::ok(trf!("« {name} » importée", "“{name}” imported"));
             Ok(())
         }
     }
@@ -221,9 +287,9 @@ fn edit(name: &str) -> Result<()> {
         let st = std::process::Command::new(&editor)
             .arg(&tmp)
             .status()
-            .with_context(|| format!("lancement de {editor}"))?;
+            .with_context(|| trf!("lancement de {editor}", "starting {editor}"))?;
         if !st.success() {
-            bail!("{editor} a échoué");
+            bail!("{}", trf!("{editor} a échoué", "{editor} failed"));
         }
         let text = std::fs::read_to_string(&tmp)?;
         let doc: Result<toml_edit::DocumentMut, _> = text.parse();
@@ -237,15 +303,15 @@ fn edit(name: &str) -> Result<()> {
         match result {
             Ok(issues) => {
                 print_issues(&issues);
-                ui::ok(format!("« {name} » enregistrée"));
+                ui::ok(trf!("« {name} » enregistrée", "“{name}” saved"));
                 let _ = std::fs::remove_file(&tmp);
                 return Ok(());
             }
             Err(e) => {
                 ui::fail(format!("{e:#}"));
-                if !ui::confirm("Corriger le fichier ?", true)? {
+                if !ui::confirm(tr!("Corriger le fichier ?", "Fix the file?"), true)? {
                     let _ = std::fs::remove_file(&tmp);
-                    bail!("modifications abandonnées");
+                    bail!("{}", tr!("modifications abandonnées", "changes discarded"));
                 }
             }
         }

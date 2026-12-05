@@ -84,13 +84,13 @@ fn support_label_padded(s: SupportLevel, width: usize) -> String {
 
 fn describe(h: &ScannedHub) -> String {
     let kind = match (h.kind, h.bootloader) {
-        (_, true) => "hub LEGO en mode mise à jour".to_string(),
+        (_, true) => tr!("hub LEGO en mode mise à jour", "LEGO hub in update mode").to_string(),
         (Some(HubKind::Pybricks), _) => match h.hardware {
-            Some(hw) => format!("{} sous Pybricks", hw.info().label),
-            None => "hub sous Pybricks".to_string(),
+            Some(hw) => trf!("{} sous Pybricks", "{} running Pybricks", hw.info().label),
+            None => tr!("hub sous Pybricks", "hub running Pybricks").to_string(),
         },
         (Some(k), _) => k.to_string(),
-        (None, _) => "hub LEGO (modèle inconnu)".to_string(),
+        (None, _) => tr!("hub LEGO (modèle inconnu)", "LEGO hub (unknown model)").to_string(),
     };
     let mut s = format!(
         "{:<30} {:<16} {}  {}",
@@ -105,15 +105,19 @@ fn describe(h: &ScannedHub) -> String {
         s.push_str(&format!("  [{}]", support_label(sup)));
     }
     if let Some(k) = &h.known_as {
-        s.push_str(&ui::dim(format!("  (déjà déclaré : {k})")));
+        s.push_str(&ui::dim(trf!(
+            "  (déjà déclaré : {k})",
+            "  (already declared: {k})"
+        )));
     }
     s
 }
 
 /// Scan avec affichage au fil de l'eau. Renvoie les hubs trouvés.
 pub fn scan(seconds: u64) -> Result<Vec<ScannedHub>> {
-    ui::info(format!(
-        "recherche pendant {seconds} s : allumer les hubs (bouton vert)…"
+    ui::info(trf!(
+        "recherche pendant {seconds} s : allumer les hubs (bouton vert)…",
+        "searching for {seconds} s: turn the hubs on (green button)…"
     ));
     let mut found: BTreeMap<String, ScannedHub> = BTreeMap::new();
     let mut c = client::connect()?;
@@ -125,9 +129,10 @@ pub fn scan(seconds: u64) -> Result<Vec<ScannedHub>> {
         true
     })?;
     if found.is_empty() {
-        ui::warn(
+        ui::warn(tr!(
             "aucun hub trouvé. Vérifier qu'il est allumé (LED clignotante) et à moins de quelques mètres.",
-        );
+            "no hub found. Check that it is on (blinking LED) and within a few metres."
+        ));
     }
     Ok(found.into_values().collect())
 }
@@ -180,7 +185,7 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
     let cname = cmd_creation::resolve(creation)?;
     let mut doc = Doc::load(&cname)?;
     let existing = doc.creation()?;
-    ui::title(format!("Ajout de hubs à « {cname} »"));
+    ui::title(trf!("Ajout de hubs à « {cname} »", "Adding hubs to “{cname}”"));
 
     let found = loop {
         let found: Vec<ScannedHub> = scan(seconds)?
@@ -190,7 +195,7 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
         if !found.is_empty() {
             break found;
         }
-        if !ui::confirm("Relancer la recherche ?", true)? {
+        if !ui::confirm(tr!("Relancer la recherche ?", "Search again?"), true)? {
             return Ok(vec![]);
         }
     };
@@ -200,12 +205,15 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
         .filter(|h| !known.iter().any(|k| k.eq_ignore_ascii_case(&h.address)))
         .collect();
     if candidates.is_empty() {
-        ui::info("tous les hubs trouvés sont déjà dans la création");
+        ui::info(tr!(
+            "tous les hubs trouvés sont déjà dans la création",
+            "all the hubs found are already in the creation"
+        ));
         return Ok(vec![]);
     }
     let labels: Vec<String> = candidates.iter().map(describe).collect();
     let default: Vec<usize> = if candidates.len() == 1 { vec![0] } else { vec![] };
-    let chosen = ui::pick_many("Hub(s) à ajouter :", labels, &default)?;
+    let chosen = ui::pick_many(tr!("Hub(s) à ajouter :", "Hub(s) to add:"), labels, &default)?;
     if chosen.is_empty() {
         return Ok(vec![]);
     }
@@ -219,20 +227,32 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
         if kind == HubKind::Pybricks
             && let Some(hw) = h.hardware
         {
-            ui::warn(format!(
-                "ce {} est sous Pybricks. Pour le pilote de référence, remettre le firmware LEGO \
-                 (application LEGO Powered Up). Sinon, il faut y téléverser packaging/pybricks/brickd_hub.py",
+            ui::warn(trf!(
+                "ce {} est sous Pybricks. Pour le pilote de référence, remettre le firmware LEGO (application LEGO Powered Up). Sinon, il faut y téléverser packaging/pybricks/brickd_hub.py",
+                "this {} runs Pybricks. For the reference driver, restore the LEGO firmware (LEGO Powered Up app). Otherwise, upload packaging/pybricks/brickd_hub.py to it",
                 hw.info().label
             ));
-            if !ui::confirm("Continuer avec le pilote Pybricks (expérimental) ?", false)? {
+            if !ui::confirm(
+                tr!(
+                    "Continuer avec le pilote Pybricks (expérimental) ?",
+                    "Continue with the Pybricks driver (experimental)?"
+                ),
+                false,
+            )? {
                 continue;
             }
         }
         println!();
-        ui::info(format!("{} {} : connexion…", info.label, h.address));
+        ui::info(trf!(
+            "{} {} : connexion…",
+            "{} {}: connecting…",
+            info.label,
+            h.address
+        ));
         if info.support == SupportLevel::Experimental {
-            ui::warn(format!(
+            ui::warn(trf!(
                 "le pilote {} est expérimental (jamais vérifié sur ce matériel) : signaler tout problème",
+                "the {} driver is experimental (never checked on this hardware): please report any problem",
                 info.label
             ));
         }
@@ -249,15 +269,26 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
                 continue;
             }
         };
-        if info.led_port.is_some() && !ui::confirm("La LED du hub clignote en rouge. C'est bien lui ?", true)?
+        if info.led_port.is_some()
+            && !ui::confirm(
+                tr!(
+                    "La LED du hub clignote en rouge. C'est bien lui ?",
+                    "The hub LED is blinking red. Is it this one?"
+                ),
+                true,
+            )?
         {
             release(&h.address);
             continue;
         }
-        let name = ui::name("Nom pour ce hub :", &default_hub_name(kind, &taken), &taken)?;
+        let name = ui::name(
+            tr!("Nom pour ce hub :", "Name for this hub:"),
+            &default_hub_name(kind, &taken),
+            &taken,
+        )?;
         let led = if info.led_port.is_some() {
             let labels: Vec<&str> = LED_CHOICES.iter().map(|(fr, _)| *fr).collect();
-            let idx = ui::pick_index("Couleur de la LED :", labels, 0)?;
+            let idx = ui::pick_index(tr!("Couleur de la LED :", "LED colour:"), labels, 0)?;
             Some(LED_CHOICES[idx].1.to_string())
         } else {
             None
@@ -268,29 +299,39 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
             st.devices.iter().map(|d| (d.port.clone(), d.io_type)).collect();
         for port in info.ports {
             let io = detected.get(port.name).copied();
-            let mut opts: Vec<(ChannelKind, &str)> =
-                vec![(ChannelKind::Motor, "moteur"), (ChannelKind::Light, "lumière")];
+            let mut opts: Vec<(ChannelKind, &str)> = vec![
+                (ChannelKind::Motor, tr!("moteur", "motor")),
+                (ChannelKind::Light, tr!("lumière", "light")),
+            ];
             let encoder = port.encoder && io.is_none_or(catalog::lwp3_io_has_encoder);
             if encoder {
-                opts.push((ChannelKind::Servo, "servo (angle, pour la direction)"));
-                opts.push((ChannelKind::Stepper, "pas à pas"));
+                opts.push((
+                    ChannelKind::Servo,
+                    tr!("servo (angle, pour la direction)", "servo (angle, for steering)"),
+                ));
+                opts.push((ChannelKind::Stepper, tr!("pas à pas", "stepper")));
             }
             let suggestion = io.and_then(catalog::lwp3_io_channel_kind);
             let mut labels: Vec<String> = opts.iter().map(|(_, l)| l.to_string()).collect();
-            labels.push("rien".into());
+            labels.push(tr!("rien", "nothing").into());
             let start = match suggestion {
                 Some(k) => opts.iter().position(|(o, _)| *o == k).unwrap_or(0),
                 None => labels.len() - 1,
             };
             let what = match io {
-                Some(t) => format!(
+                Some(t) => trf!(
                     "Port {} ({} détecté) :",
+                    "Port {} ({} detected):",
                     port.name,
                     catalog::lwp3_io_name(t)
                         .map(str::to_owned)
                         .unwrap_or_else(|| format!("{t:#06x}"))
                 ),
-                None => format!("Port {} (rien de détecté) :", port.name),
+                None => trf!(
+                    "Port {} (rien de détecté) :",
+                    "Port {} (nothing detected):",
+                    port.name
+                ),
             };
             let idx = ui::pick_index(&what, labels, start)?;
             if idx < opts.len() {
@@ -307,7 +348,13 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
 
         // Test des ports et sens de rotation.
         if !channels.is_empty()
-            && ui::confirm("Tester les ports maintenant (les moteurs vont tourner) ?", true)?
+            && ui::confirm(
+                tr!(
+                    "Tester les ports maintenant (les moteurs vont tourner) ?",
+                    "Test the ports now (motors will turn)?"
+                ),
+                true,
+            )?
         {
             for (port, ch) in channels.iter_mut() {
                 let value = match ch.kind {
@@ -327,11 +374,17 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
                 if ch.kind == ChannelKind::Motor {
                     std::thread::sleep(std::time::Duration::from_millis(1200));
                     if !ui::confirm(
-                        &format!("Port {port} : le moteur a-t-il tourné dans le sens « avant » ?"),
+                        &trf!(
+                            "Port {port} : le moteur a-t-il tourné dans le sens « avant » ?",
+                            "Port {port}: did the motor turn in the “forward” direction?"
+                        ),
                         true,
                     )? {
                         ch.invert = true;
-                        ui::info(format!("port {port} : sens inversé"));
+                        ui::info(trf!(
+                            "port {port} : sens inversé",
+                            "port {port}: direction reversed"
+                        ));
                     }
                 } else {
                     std::thread::sleep(std::time::Duration::from_millis(1200));
@@ -343,7 +396,10 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
             && name.len() <= brick_core::lwp3::MAX_NAME_LEN
             && name.is_ascii()
             && ui::confirm(
-                &format!("Écrire le nom « {name} » dans le hub (visible au scan) ?"),
+                &trf!(
+                    "Écrire le nom « {name} » dans le hub (visible au scan) ?",
+                    "Write the name “{name}” into the hub (visible when scanning)?"
+                ),
                 true,
             )?
         {
@@ -354,8 +410,8 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
                     name: name.clone(),
                 },
             ) {
-                Ok(_) => ui::ok("nom écrit dans le hub"),
-                Err(e) => ui::warn(format!("renommage impossible : {e:#}")),
+                Ok(_) => ui::ok(tr!("nom écrit dans le hub", "name written into the hub")),
+                Err(e) => ui::warn(trf!("renommage impossible : {e:#}", "renaming failed: {e:#}")),
             }
         }
 
@@ -370,11 +426,14 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
         release(&h.address);
         taken.push(name.clone());
         added.push(name.clone());
-        ui::ok(format!("hub « {name} » ajouté"));
+        ui::ok(trf!("hub « {name} » ajouté", "hub “{name}” added"));
     }
     if !added.is_empty() {
         cmd_creation::print_issues(&doc.save()?);
-        ui::ok(format!("création « {cname} » enregistrée"));
+        ui::ok(trf!(
+            "création « {cname} » enregistrée",
+            "creation “{cname}” saved"
+        ));
     }
     Ok(added)
 }
@@ -398,15 +457,23 @@ fn target(creation: Option<String>, hub: &str) -> Result<HubTarget> {
         });
     }
     let c = brick_core::config::load_creation(&cmd_creation::resolve(creation)?)?;
-    let h = c
-        .hubs
-        .get(hub)
-        .ok_or_else(|| anyhow!("hub « {hub} » inconnu dans « {} »", c.name))?;
+    let h = c.hubs.get(hub).ok_or_else(|| {
+        anyhow!(
+            "{}",
+            trf!(
+                "hub « {hub} » inconnu dans « {} »",
+                "hub “{hub}” unknown in “{}”",
+                c.name
+            )
+        )
+    })?;
     Ok(HubTarget {
-        address: h
-            .address
-            .clone()
-            .ok_or_else(|| anyhow!("hub « {hub} » sans adresse"))?,
+        address: h.address.clone().ok_or_else(|| {
+            anyhow!(
+                "{}",
+                trf!("hub « {hub} » sans adresse", "hub “{hub}” has no address")
+            )
+        })?,
         kind: Some(h.kind),
     })
 }
@@ -424,7 +491,10 @@ pub fn run(creation: Option<String>, cmd: HubCmd) -> Result<()> {
                 .map(|s| s.hubs.into_iter().map(|h| (h.name.clone(), h)).collect())
                 .unwrap_or_default();
             if c.hubs.is_empty() {
-                ui::info("aucun hub (`brickctl hub add`)");
+                ui::info(tr!(
+                    "aucun hub (`brickctl hub add`)",
+                    "no hub (`brickctl hub add`)"
+                ));
             }
             for (n, h) in &c.hubs {
                 let state = live
@@ -439,7 +509,7 @@ pub fn run(creation: Option<String>, cmd: HubCmd) -> Result<()> {
                 for (p, ch) in &h.channels {
                     let mut s = format!("    {p} : {}", ch.kind.label());
                     if ch.invert {
-                        s.push_str(" (inversé)");
+                        s.push_str(tr!(" (inversé)", " (reversed)"));
                     }
                     if let Some(d) = &ch.device {
                         s.push_str(&ui::dim(format!("  {d}")));
@@ -452,22 +522,39 @@ pub fn run(creation: Option<String>, cmd: HubCmd) -> Result<()> {
         HubCmd::Identify { hub } => {
             let t = target(creation, &hub)?;
             let st: HubStatus = client::call(method::HUB_IDENTIFY, t.clone())?;
-            ui::ok(format!("{} connecté, la LED clignote", st.kind));
+            ui::ok(trf!(
+                "{} connecté, la LED clignote",
+                "{} connected, the LED is blinking",
+                st.kind
+            ));
             if let Some(b) = st.battery {
-                println!("  batterie : {b} %");
+                println!("{}", trf!("  batterie : {b} %", "  battery: {b}%"));
             }
             if st.devices.is_empty() {
-                println!("  aucun appareil détecté sur les ports");
+                println!(
+                    "{}",
+                    tr!(
+                        "  aucun appareil détecté sur les ports",
+                        "  no device detected on the ports"
+                    )
+                );
             }
             for d in &st.devices {
-                println!("  port {} : {}", d.port, d.label);
+                println!("{}", trf!("  port {} : {}", "  port {}: {}", d.port, d.label));
             }
             release(&t.address);
             Ok(())
         }
         HubCmd::Rename { hub, new_name } => {
             if new_name.len() > brick_core::lwp3::MAX_NAME_LEN || !new_name.is_ascii() {
-                bail!("{} caractères ASCII au plus", brick_core::lwp3::MAX_NAME_LEN);
+                bail!(
+                    "{}",
+                    trf!(
+                        "{} caractères ASCII au plus",
+                        "{} ASCII characters at most",
+                        brick_core::lwp3::MAX_NAME_LEN
+                    )
+                );
             }
             let t = target(creation, &hub)?;
             let _: serde_json::Value = client::call(
@@ -477,7 +564,10 @@ pub fn run(creation: Option<String>, cmd: HubCmd) -> Result<()> {
                     name: new_name.clone(),
                 },
             )?;
-            ui::ok(format!("le hub s'annonce désormais sous le nom « {new_name} »"));
+            ui::ok(trf!(
+                "le hub s'annonce désormais sous le nom « {new_name} »",
+                "the hub now advertises itself as “{new_name}”"
+            ));
             Ok(())
         }
         HubCmd::Test { hub, port, value, ms } => {
@@ -485,12 +575,17 @@ pub fn run(creation: Option<String>, cmd: HubCmd) -> Result<()> {
             let ports: Vec<String> = match port {
                 Some(p) => vec![p.to_uppercase()],
                 None => {
-                    let kind = t.kind.ok_or_else(|| anyhow!("préciser le port"))?;
+                    let kind = t
+                        .kind
+                        .ok_or_else(|| anyhow!("{}", tr!("préciser le port", "specify the port")))?;
                     kind.info().ports.iter().map(|p| p.name.to_string()).collect()
                 }
             };
             for p in ports {
-                ui::info(format!("port {p} : {value} % pendant {ms} ms"));
+                ui::info(trf!(
+                    "port {p} : {value} % pendant {ms} ms",
+                    "port {p}: {value}% for {ms} ms"
+                ));
                 let _: serde_json::Value = client::call(
                     method::HUB_TEST,
                     HubTest {
@@ -507,7 +602,7 @@ pub fn run(creation: Option<String>, cmd: HubCmd) -> Result<()> {
         HubCmd::Off { hub } => {
             let t = target(creation, &hub)?;
             let _: serde_json::Value = client::call(method::HUB_OFF, t)?;
-            ui::ok("hub éteint");
+            ui::ok(tr!("hub éteint", "hub switched off"));
             Ok(())
         }
         HubCmd::Rm { hub } => {
@@ -515,7 +610,7 @@ pub fn run(creation: Option<String>, cmd: HubCmd) -> Result<()> {
             let mut doc = Doc::load(&cname)?;
             let c = doc.creation()?;
             if !c.hubs.contains_key(&hub) {
-                bail!("hub « {hub} » inconnu");
+                bail!("{}", trf!("hub « {hub} » inconnu", "unknown hub “{hub}”"));
             }
             let mut uses = vec![];
             for (pname, p) in &c.profiles {
@@ -532,8 +627,9 @@ pub fn run(creation: Option<String>, cmd: HubCmd) -> Result<()> {
             }
             if !uses.is_empty()
                 && !ui::confirm(
-                    &format!(
+                    &trf!(
                         "{} association(s) pilotent ce hub : elles seront supprimées aussi. Continuer ?",
+                        "{} binding(s) drive this hub: they will be deleted too. Continue?",
                         uses.len()
                     ),
                     true,
@@ -546,14 +642,17 @@ pub fn run(creation: Option<String>, cmd: HubCmd) -> Result<()> {
             }
             doc.remove_hub(&hub);
             cmd_creation::print_issues(&doc.save()?);
-            ui::ok(format!("hub « {hub} » retiré"));
+            ui::ok(trf!("hub « {hub} » retiré", "hub “{hub}” removed"));
             Ok(())
         }
         HubCmd::Servo { hub, port } => servo(creation, &hub, &port),
         HubCmd::Types => {
             println!(
                 "{:<24} {:<14} {:<14} {:<10} ports",
-                "type (config)", "modèle", "support", "liaison"
+                "type (config)",
+                tr!("modèle", "model"),
+                "support",
+                "liaison"
             );
             for h in HUBS {
                 println!(
@@ -563,16 +662,17 @@ pub fn run(creation: Option<String>, cmd: HubCmd) -> Result<()> {
                     support_label_padded(h.support, 14),
                     match h.transport {
                         Transport::Gatt => "BLE",
-                        Transport::Advertising => "annonces",
+                        Transport::Advertising => tr!("annonces", "advertising"),
                     },
                     h.ports.iter().map(|p| p.name).collect::<Vec<_>>().join(" ")
                 );
             }
             println!(
                 "\n{}",
-                ui::dim(
-                    "référence : testé sur le matériel à chaque version ; expérimental : écrit d'après la documentation du protocole"
-                )
+                ui::dim(tr!(
+                    "référence : testé sur le matériel à chaque version ; expérimental : écrit d'après la documentation du protocole",
+                    "reference: tested on the hardware for every release; experimental: written from the protocol documentation"
+                ))
             );
             Ok(())
         }
@@ -601,31 +701,55 @@ fn servo(creation: Option<String>, hub: &str, port: &str) -> Result<()> {
     let cname = cmd_creation::resolve(creation)?;
     let active = cmd_status::fetch()?.creation;
     if active.as_deref() != Some(cname.as_str()) {
-        bail!("« {cname} » doit être la création active pour les essais (`brickctl creation use {cname}`)");
+        bail!(
+            "{}",
+            trf!(
+                "« {cname} » doit être la création active pour les essais (`brickctl creation use {cname}`)",
+                "“{cname}” must be the active creation for tests (`brickctl creation use {cname}`)"
+            )
+        );
     }
     let port = port.to_uppercase();
     let mut doc = Doc::load(&cname)?;
     let c = doc.creation()?;
-    let h = c.hubs.get(hub).ok_or_else(|| anyhow!("hub « {hub} » inconnu"))?;
-    let p = h
-        .kind
-        .port(&port)
-        .ok_or_else(|| anyhow!("le port {port} n'existe pas sur ce hub"))?;
+    let h = c
+        .hubs
+        .get(hub)
+        .ok_or_else(|| anyhow!("{}", trf!("hub « {hub} » inconnu", "unknown hub “{hub}”")))?;
+    let p = h.kind.port(&port).ok_or_else(|| {
+        anyhow!(
+            "{}",
+            trf!(
+                "le port {port} n'existe pas sur ce hub",
+                "port {port} does not exist on this hub"
+            )
+        )
+    })?;
     if !p.encoder {
         bail!(
-            "le port {port} d'un {} ne pilote pas de servo",
-            h.kind.info().label
+            "{}",
+            trf!(
+                "le port {port} d'un {} ne pilote pas de servo",
+                "port {port} of a {} does not drive a servo",
+                h.kind.info().label
+            )
         );
     }
     let address = h.address.clone().unwrap_or_default();
     let ch = h.channels.get(&port).cloned().unwrap_or_default();
-    ui::title(format!("Réglage du servo {hub}:{port}"));
+    ui::title(trf!("Réglage du servo {hub}:{port}", "Servo setup {hub}:{port}"));
     println!(
         "{}",
-        ui::dim("Moteurs angulaires : le centre suit le repère du moteur (calibré à chaque connexion).")
+        ui::dim(tr!(
+            "Moteurs angulaires : le centre suit le repère du moteur (calibré à chaque connexion).",
+            "Angular motors: the centre follows the motor's mark (calibrated at each connection)."
+        ))
     );
     let mut max: u16 = ui::number(
-        "Débattement de chaque côté (degrés) :",
+        tr!(
+            "Débattement de chaque côté (degrés) :",
+            "Travel on each side (degrees):"
+        ),
         ch.max_angle.unwrap_or(90),
     )?;
     let mut invert = ch.invert;
@@ -641,14 +765,27 @@ fn servo(creation: Option<String>, hub: &str, port: &str) -> Result<()> {
         )?;
         doc.set_channel_field(hub, &port, "invert", invert.then(|| true.into()))?;
         cmd_creation::print_issues(&doc.save()?);
-        ui::info("reconnexion du hub avec ces réglages…");
+        ui::info(tr!(
+            "reconnexion du hub avec ces réglages…",
+            "reconnecting the hub with these settings…"
+        ));
         if !wait_connected(hub) {
-            bail!("le hub « {hub} » ne se reconnecte pas");
+            bail!(
+                "{}",
+                trf!(
+                    "le hub « {hub} » ne se reconnecte pas",
+                    "hub “{hub}” does not reconnect"
+                )
+            );
         }
         // L'essai passe outre le mapping : on applique l'inversion ici.
         let sign = if invert { -1.0 } else { 1.0 };
-        for (v, what) in [(-100.0, "gauche"), (100.0, "droite"), (0.0, "centre")] {
-            ui::info(format!("position {what}"));
+        for (v, what) in [
+            (-100.0, tr!("gauche", "left")),
+            (100.0, tr!("droite", "right")),
+            (0.0, tr!("centre", "centre")),
+        ] {
+            ui::info(trf!("position {what}", "{what} position"));
             let v = v * sign;
             let _: serde_json::Value = client::call(
                 method::HUB_TEST,
@@ -662,26 +799,46 @@ fn servo(creation: Option<String>, hub: &str, port: &str) -> Result<()> {
             std::thread::sleep(std::time::Duration::from_millis(1600));
         }
         let ok = ui::pick_index(
-            "Résultat :",
+            tr!("Résultat :", "Result:"),
             vec![
-                "c'est bon",
-                "le centre est décalé",
-                "gauche et droite sont inversées",
-                "le débattement est trop grand ou trop petit",
+                tr!("c'est bon", "it's fine"),
+                tr!("le centre est décalé", "the centre is off"),
+                tr!("gauche et droite sont inversées", "left and right are swapped"),
+                tr!(
+                    "le débattement est trop grand ou trop petit",
+                    "the travel is too large or too small"
+                ),
             ],
             0,
         )?;
         match ok {
             0 => break,
             1 => {
-                let d: i32 = ui::number("Décalage du centre en degrés (négatif = vers la gauche) :", 0i32)?;
+                let d: i32 = ui::number(
+                    tr!(
+                        "Décalage du centre en degrés (négatif = vers la gauche) :",
+                        "Centre offset in degrees (negative = to the left):"
+                    ),
+                    0i32,
+                )?;
                 center += d;
             }
             2 => invert = !invert,
-            _ => max = ui::number("Débattement de chaque côté (degrés) :", max)?,
+            _ => {
+                max = ui::number(
+                    tr!(
+                        "Débattement de chaque côté (degrés) :",
+                        "Travel on each side (degrees):"
+                    ),
+                    max,
+                )?
+            }
         }
     }
-    ui::ok(format!("servo {hub}:{port} réglé (±{max}°, centre {center}°)"));
+    ui::ok(trf!(
+        "servo {hub}:{port} réglé (±{max}°, centre {center}°)",
+        "servo {hub}:{port} set (±{max}°, centre {center}°)"
+    ));
     Ok(())
 }
 
@@ -689,7 +846,10 @@ fn firmware(creation: Option<String>, cmd: FirmwareCmd) -> Result<()> {
     use brick_core::ipc::{BootloaderInfo, BootloaderTarget, FirmwareFlash, FirmwareProgress};
     match cmd {
         FirmwareCmd::Info { hub } if hub == "boot" => {
-            ui::info("hub éteint : maintenir son bouton jusqu'au clignotement violet…");
+            ui::info(tr!(
+                "hub éteint : maintenir son bouton jusqu'au clignotement violet…",
+                "hub off: hold its button until it blinks purple…"
+            ));
             let i: BootloaderInfo = client::call(method::HUB_FIRMWARE_INFO, BootloaderTarget::default())?;
             print_boot_info(&i);
             Ok(())
@@ -698,8 +858,11 @@ fn firmware(creation: Option<String>, cmd: FirmwareCmd) -> Result<()> {
             let t = target(creation, &hub)?;
             let st: HubStatus = client::call(method::HUB_IDENTIFY, t.clone())?;
             match st.firmware {
-                Some(v) => ui::ok(format!("{} : firmware {v}", st.kind)),
-                None => ui::warn("ce hub n'indique pas sa version"),
+                Some(v) => ui::ok(trf!("{} : firmware {v}", "{}: firmware {v}", st.kind)),
+                None => ui::warn(tr!(
+                    "ce hub n'indique pas sa version",
+                    "this hub does not report its version"
+                )),
             }
             release(&t.address);
             Ok(())
@@ -708,15 +871,32 @@ fn firmware(creation: Option<String>, cmd: FirmwareCmd) -> Result<()> {
             let data = std::fs::read(&file).map_err(|e| anyhow!("{} : {e}", file.display()))?;
             if data.starts_with(b"PK") {
                 bail!(
-                    "{} est une archive (firmware Pybricks) : elle doit être complétée avant écriture. \
-                     Utiliser `pybricksdev flash {}`, ou fournir une image binaire complète (.bin)",
-                    file.display(),
-                    file.display()
+                    "{}",
+                    trf!(
+                        "{} est une archive (firmware Pybricks) : elle doit être complétée avant écriture. Utiliser `pybricksdev flash {}`, ou fournir une image binaire complète (.bin)",
+                        "{} is an archive (Pybricks firmware): it must be completed before writing. Use `pybricksdev flash {}`, or provide a complete binary image (.bin)",
+                        file.display(),
+                        file.display()
+                    )
                 );
             }
-            ui::title("Mise à jour du firmware (expérimental)");
-            println!("Fichier : {} ({} octets)", file.display(), data.len());
-            ui::info("hub éteint : maintenir son bouton jusqu'au clignotement violet (mode mise à jour)…");
+            ui::title(tr!(
+                "Mise à jour du firmware (expérimental)",
+                "Firmware update (experimental)"
+            ));
+            println!(
+                "{}",
+                trf!(
+                    "Fichier : {} ({} octets)",
+                    "File: {} ({} bytes)",
+                    file.display(),
+                    data.len()
+                )
+            );
+            ui::info(tr!(
+                "hub éteint : maintenir son bouton jusqu'au clignotement violet (mode mise à jour)…",
+                "hub off: hold its button until it blinks purple (update mode)…"
+            ));
             let i: BootloaderInfo = client::call(
                 method::HUB_FIRMWARE_INFO,
                 BootloaderTarget { address: hub.clone() },
@@ -725,19 +905,33 @@ fn firmware(creation: Option<String>, cmd: FirmwareCmd) -> Result<()> {
             let capacity = i.flash_end.saturating_sub(i.flash_start) as usize;
             if data.len() > capacity {
                 bail!(
-                    "l'image ({} octets) dépasse la mémoire du hub ({capacity} octets)",
-                    data.len()
+                    "{}",
+                    trf!(
+                        "l'image ({} octets) dépasse la mémoire du hub ({capacity} octets)",
+                        "the image ({} bytes) exceeds the hub memory ({capacity} bytes)",
+                        data.len()
+                    )
                 );
             }
-            ui::warn("brickd ne peut pas vérifier que l'image est prévue pour ce modèle de hub.");
-            ui::warn(
+            ui::warn(tr!(
+                "brickd ne peut pas vérifier que l'image est prévue pour ce modèle de hub.",
+                "brickd cannot check that the image is meant for this hub model."
+            ));
+            ui::warn(tr!(
                 "Un firmware autre que LEGO rend le hub incompatible avec le protocole LEGO (et avec brickd, sauf pilote pybricks).",
-            );
+                "A non-LEGO firmware makes the hub incompatible with the LEGO protocol (and with brickd, except for the pybricks driver)."
+            ));
             let model = i
                 .hub_label
                 .clone()
-                .unwrap_or_else(|| format!("type {:#04x}", i.hub_type));
-            if !ui::confirm(&format!("Écrire ce fichier sur le {model} ?"), false)? {
+                .unwrap_or_else(|| trf!("type {:#04x}", "type {:#04x}", i.hub_type));
+            if !ui::confirm(
+                &trf!(
+                    "Écrire ce fichier sur le {model} ?",
+                    "Write this file to the {model}?"
+                ),
+                false,
+            )? {
                 return Ok(());
             }
             let mut c = client::connect()?;
@@ -770,7 +964,10 @@ fn firmware(creation: Option<String>, cmd: FirmwareCmd) -> Result<()> {
                 },
             )?;
             println!();
-            ui::ok("firmware écrit ; le hub redémarre");
+            ui::ok(tr!(
+                "firmware écrit ; le hub redémarre",
+                "firmware written; the hub is restarting"
+            ));
             Ok(())
         }
     }
@@ -778,17 +975,27 @@ fn firmware(creation: Option<String>, cmd: FirmwareCmd) -> Result<()> {
 
 fn print_boot_info(i: &brick_core::ipc::BootloaderInfo) {
     println!(
-        "  {} en mode mise à jour, adresse {}",
-        i.hub_label
-            .clone()
-            .unwrap_or_else(|| format!("hub de type {:#04x}", i.hub_type)),
-        i.address
+        "{}",
+        trf!(
+            "  {} en mode mise à jour, adresse {}",
+            "  {} in update mode, address {}",
+            i.hub_label.clone().unwrap_or_else(|| trf!(
+                "hub de type {:#04x}",
+                "hub of type {:#04x}",
+                i.hub_type
+            )),
+            i.address
+        )
     );
     println!(
-        "  chargeur {} ; mémoire {:#010x}..{:#010x} ({} Kio)",
-        i.version,
-        i.flash_start,
-        i.flash_end,
-        i.flash_end.saturating_sub(i.flash_start) / 1024
+        "{}",
+        trf!(
+            "  chargeur {} ; mémoire {:#010x}..{:#010x} ({} Kio)",
+            "  loader {}; memory {:#010x}..{:#010x} ({} KiB)",
+            i.version,
+            i.flash_start,
+            i.flash_end,
+            i.flash_end.saturating_sub(i.flash_start) / 1024
+        )
     );
 }

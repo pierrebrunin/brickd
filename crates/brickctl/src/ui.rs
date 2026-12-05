@@ -84,7 +84,10 @@ pub fn pick_index<T: Display>(msg: &str, options: Vec<T>, start: usize) -> Resul
 pub fn pick_many<T: Display>(msg: &str, options: Vec<T>, default: &[usize]) -> Result<Vec<usize>> {
     Ok(MultiSelect::new(msg, options)
         .with_default(default)
-        .with_help_message("espace : cocher/décocher, entrée : valider")
+        .with_help_message(tr!(
+            "espace : cocher/décocher, entrée : valider",
+            "space: check/uncheck, enter: confirm"
+        ))
         .raw_prompt()?
         .into_iter()
         .map(|o| o.index)
@@ -110,10 +113,16 @@ pub fn name(msg: &str, default: &str, taken: &[String]) -> Result<String> {
         let s = s.trim();
         if !brick_core::config::valid_name(s) {
             Ok(Validation::Invalid(
-                "lettres, chiffres, - et _ uniquement (40 au plus)".into(),
+                tr!(
+                    "lettres, chiffres, - et _ uniquement (40 au plus)",
+                    "letters, digits, - and _ only (40 at most)"
+                )
+                .into(),
             ))
         } else if taken.iter().any(|t| t == s) {
-            Ok(Validation::Invalid("ce nom est déjà utilisé".into()))
+            Ok(Validation::Invalid(
+                tr!("ce nom est déjà utilisé", "this name is already in use").into(),
+            ))
         } else {
             Ok(Validation::Valid)
         }
@@ -129,12 +138,14 @@ pub fn percent(msg: &str, default: f32, signed: bool) -> Result<f32> {
     let lo = if signed { -100.0 } else { 0.0 };
     let v = inquire::CustomType::<f32>::new(msg)
         .with_default(default)
-        .with_error_message("nombre attendu")
+        .with_error_message(tr!("nombre attendu", "number expected"))
         .with_validator(move |v: &f32| {
             if (lo..=100.0).contains(v) {
                 Ok(Validation::Valid)
             } else {
-                Ok(Validation::Invalid(format!("entre {lo} et 100").into()))
+                Ok(Validation::Invalid(
+                    trf!("entre {lo} et 100", "between {lo} and 100").into(),
+                ))
             }
         })
         .prompt()?;
@@ -147,7 +158,7 @@ where
 {
     Ok(inquire::CustomType::<T>::new(msg)
         .with_default(default)
-        .with_error_message("nombre attendu")
+        .with_error_message(tr!("nombre attendu", "number expected"))
         .prompt()?)
 }
 
