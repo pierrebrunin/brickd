@@ -444,8 +444,13 @@ async fn hub_scan(d: &Arc<Daemon>, p: ipc::ScanParams, out: Out) -> Result<Value
         let known = known.get(&addr).cloned();
         async move {
             let dev = d.bt.device(addr).ok()?;
-            let c = bt::classify_hub(&dev).await?;
             let rssi = dev.rssi().await.ok().flatten();
+            // Sans signal mesuré ni connexion, c'est une entrée du cache de
+            // BlueZ (appareil absent ou renommé) : on l'ignore.
+            if rssi.is_none() && !dev.is_connected().await.unwrap_or(false) {
+                return None;
+            }
+            let c = bt::classify_hub(&dev).await?;
             let name = dev.name().await.ok().flatten();
             Some(ScannedHub {
                 address: bt::fmt_addr(addr),

@@ -447,12 +447,20 @@ impl Runner {
                                 }
                             }
                         }
-                        None => return Ok(Exit::Disconnected),
+                        None => {
+                            tracing::debug!(hub = %self.spec.name, "fin du flux de notifications");
+                            return Ok(Exit::Disconnected);
+                        }
                     }
                 }
                 ev = events.next() => {
                     match ev {
-                        Some(DeviceEvent::PropertyChanged(DeviceProperty::Connected(false))) | None => {
+                        Some(DeviceEvent::PropertyChanged(DeviceProperty::Connected(false))) => {
+                            tracing::debug!(hub = %self.spec.name, "BlueZ signale la déconnexion");
+                            return Ok(Exit::Disconnected);
+                        }
+                        None => {
+                            tracing::debug!(hub = %self.spec.name, "fin du flux d'événements BlueZ");
                             return Ok(Exit::Disconnected);
                         }
                         Some(DeviceEvent::PropertyChanged(DeviceProperty::Rssi(r))) => {
