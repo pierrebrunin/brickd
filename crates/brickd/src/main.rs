@@ -16,6 +16,7 @@ mod sync;
 
 use anyhow::Result;
 use brick_core::config;
+use std::os::unix::fs::MetadataExt as _;
 use std::sync::Arc;
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::{EnvFilter, fmt};
@@ -119,6 +120,11 @@ async fn main() -> Result<()> {
     d.load(state.active_creation.clone());
 
     let listener = server::bind(&config::paths::socket())?;
+    // Identité du socket créé : à l'arrêt, on ne supprime que le nôtre (un
+    // nouveau démon a pu le remplacer entre-temps).
+    let socket_id = std::fs::metadata(config::paths::socket())
+        .ok()
+        .map(|m| (m.dev(), m.ino()));
     tracing::info!(
         "{}",
         trf!(
@@ -150,6 +156,11 @@ async fn main() -> Result<()> {
     );
     let _ = sd_notify::notify(&[sd_notify::NotifyState::Stopping]);
     d.shutdown().await;
-    let _ = std::fs::remove_file(config::paths::socket());
+    let current = std::fs::metadata(config::paths::socket())
+        .ok()
+        .map(|m| (m.dev(), m.ino()));
+    if current.is_some() && current == socket_id {
+        let _ = std::fs::remove_file(config::paths::socket());
+    }
     Ok(())
 }
