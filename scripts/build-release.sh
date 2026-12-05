@@ -9,6 +9,7 @@
 # - armv7   : Raspberry Pi 2/3/4 sous système 32 bits (armhf)
 #
 # Résultat : dist/brickd-<version>-<cible>.tar.gz
+# VERSION=… remplace la version de Cargo.toml dans le nom (versions dev).
 # Nécessite docker ou podman.
 set -eu
 cd "$(dirname "$0")/.."
@@ -16,7 +17,7 @@ cd "$(dirname "$0")/.."
 ENGINE=$(command -v podman || command -v docker || true)
 [ -n "$ENGINE" ] || { echo "docker ou podman requis" >&2; exit 1; }
 IMAGE=docker.io/library/rust:1-bookworm
-VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+VERSION=${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
 
 case "${1:-all}" in
     all) TARGETS="x86_64 aarch64 armv7" ;;

@@ -21,18 +21,34 @@ Raspberry Pi OS bookworm, Debian 12, Ubuntu 22.04 ou plus récents. Seul BlueZ
 
 ## Installation
 
-Depuis une archive (`dist/brickd-<version>-<cible>.tar.gz`) :
+Dernière version, sur PC ou Raspberry Pi (détecte l'architecture, vérifie la
+somme de contrôle, demande s'il faut installer le service systemd) :
 
 ```sh
-tar xzf brickd-0.1.0-aarch64.tar.gz
-sudo brickd-0.1.0-aarch64/install.sh
+curl -fsSL https://github.com/pierrebrunin/brickd/releases/latest/download/get.sh | sh
 ```
 
-Construire les archives (docker ou podman, depuis n'importe quel PC Linux) :
+Options, après `sh -s --` :
+
+| Option | Effet |
+|---|---|
+| `--dev` | dernière version de développement (branche `main`) |
+| `--version 0.2.0` | version précise |
+| `--service` / `--no-service` | répond d'avance à la question du service |
+
+Version de développement, avant toute version publiée :
 
 ```sh
-scripts/build-release.sh            # x86_64, aarch64 et armv7
-scripts/build-release.sh aarch64    # une seule cible
+curl -fsSL https://github.com/pierrebrunin/brickd/releases/download/dev/get.sh | sh -s -- --dev
+```
+
+Relancer la même commande met à jour (le service est redémarré s'il tourne).
+
+Depuis une archive téléchargée à la main (`brickd-<cible>.tar.gz`) :
+
+```sh
+tar xzf brickd-aarch64.tar.gz
+sudo brickd-*/install.sh
 ```
 
 Depuis les sources, sur la machine cible :
@@ -112,6 +128,23 @@ valide avant d'enregistrer) :
 Exemple complet commenté : [examples/train.toml](examples/train.toml).
 
 ## Développement
+
+Construire les archives localement (docker ou podman) :
+
+```sh
+scripts/build-release.sh            # x86_64, aarch64 et armv7
+scripts/build-release.sh aarch64    # une seule cible
+```
+
+GitHub Actions (`.github/workflows/build.yml`) vérifie chaque push et pull
+request (formatage, clippy, tests) et construit les trois cibles :
+
+- push sur `main` : pré-version `dev`, remplacée à chaque push ;
+- tag `vX.Y.Z` (égal à la version de `Cargo.toml`) : version publiée.
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
 
 ```sh
 cargo test --workspace
