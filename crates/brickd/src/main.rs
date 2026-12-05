@@ -3,6 +3,7 @@
 
 mod bt;
 mod daemon;
+mod firmware;
 mod hubs;
 mod input;
 mod server;

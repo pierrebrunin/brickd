@@ -58,7 +58,7 @@ pub enum HubCmd {
 
 #[derive(Subcommand)]
 pub enum FirmwareCmd {
-    /// Version du firmware d'un hub.
+    /// Version du firmware d'un hub (nom ou adresse ; « boot » : hub en mode mise à jour).
     Info { hub: String },
     /// Écrit un firmware (fichier fourni) sur un hub en mode mise à jour.
     Flash {
@@ -560,7 +560,7 @@ pub fn run(creation: Option<String>, cmd: HubCmd) -> Result<()> {
             );
             Ok(())
         }
-        HubCmd::Firmware(_) => bail!("la mise à jour du firmware arrive avec le lot 4"),
+        HubCmd::Firmware(f) => firmware(creation, f),
     }
 }
 
@@ -667,4 +667,112 @@ fn servo(creation: Option<String>, hub: &str, port: &str) -> Result<()> {
     }
     ui::ok(format!("servo {hub}:{port} réglé (±{max}°, centre {center}°)"));
     Ok(())
+}
+
+fn firmware(creation: Option<String>, cmd: FirmwareCmd) -> Result<()> {
+    use brick_core::ipc::{BootloaderInfo, BootloaderTarget, FirmwareFlash, FirmwareProgress};
+    match cmd {
+        FirmwareCmd::Info { hub } if hub == "boot" => {
+            ui::info("hub éteint : maintenir son bouton jusqu'au clignotement violet…");
+            let i: BootloaderInfo = client::call(method::HUB_FIRMWARE_INFO, BootloaderTarget::default())?;
+            print_boot_info(&i);
+            Ok(())
+        }
+        FirmwareCmd::Info { hub } => {
+            let t = target(creation, &hub)?;
+            let st: HubStatus = client::call(method::HUB_IDENTIFY, t.clone())?;
+            match st.firmware {
+                Some(v) => ui::ok(format!("{} : firmware {v}", st.kind)),
+                None => ui::warn("ce hub n'indique pas sa version"),
+            }
+            release(&t.address);
+            Ok(())
+        }
+        FirmwareCmd::Flash { file, hub } => {
+            let data = std::fs::read(&file).map_err(|e| anyhow!("{} : {e}", file.display()))?;
+            if data.starts_with(b"PK") {
+                bail!(
+                    "{} est une archive (firmware Pybricks) : elle doit être complétée avant écriture. \
+                     Utiliser `pybricksdev flash {}`, ou fournir une image binaire complète (.bin)",
+                    file.display(),
+                    file.display()
+                );
+            }
+            ui::title("Mise à jour du firmware (expérimental)");
+            println!("Fichier : {} ({} octets)", file.display(), data.len());
+            ui::info("hub éteint : maintenir son bouton jusqu'au clignotement violet (mode mise à jour)…");
+            let i: BootloaderInfo = client::call(
+                method::HUB_FIRMWARE_INFO,
+                BootloaderTarget { address: hub.clone() },
+            )?;
+            print_boot_info(&i);
+            let capacity = i.flash_end.saturating_sub(i.flash_start) as usize;
+            if data.len() > capacity {
+                bail!(
+                    "l'image ({} octets) dépasse la mémoire du hub ({capacity} octets)",
+                    data.len()
+                );
+            }
+            ui::warn("brickd ne peut pas vérifier que l'image est prévue pour ce modèle de hub.");
+            ui::warn(
+                "Un firmware autre que LEGO rend le hub incompatible avec le protocole LEGO (et avec brickd, sauf pilote pybricks).",
+            );
+            let model = i
+                .hub_label
+                .clone()
+                .unwrap_or_else(|| format!("type {:#04x}", i.hub_type));
+            if !ui::confirm(&format!("Écrire ce fichier sur le {model} ?"), false)? {
+                return Ok(());
+            }
+            let mut c = client::connect()?;
+            let mut last_step = String::new();
+            let _: serde_json::Value = c.stream(
+                method::HUB_FIRMWARE_FLASH,
+                FirmwareFlash {
+                    address: i.address.clone(),
+                    data,
+                    hub_type: i.hub_type,
+                },
+                |p: FirmwareProgress| {
+                    use std::io::Write;
+                    if p.step != last_step {
+                        if !last_step.is_empty() {
+                            println!();
+                        }
+                        last_step = p.step.clone();
+                    }
+                    let n = (p.progress * 30.0) as usize;
+                    print!(
+                        "\r  {:<14} [{}{}] {:>3.0} %",
+                        p.step,
+                        "█".repeat(n),
+                        " ".repeat(30 - n),
+                        p.progress * 100.0
+                    );
+                    let _ = std::io::stdout().flush();
+                    true
+                },
+            )?;
+            println!();
+            ui::ok("firmware écrit ; le hub redémarre");
+            Ok(())
+        }
+    }
+}
+
+fn print_boot_info(i: &brick_core::ipc::BootloaderInfo) {
+    println!(
+        "  {} en mode mise à jour, adresse {}",
+        i.hub_label
+            .clone()
+            .unwrap_or_else(|| format!("hub de type {:#04x}", i.hub_type)),
+        i.address
+    );
+    println!(
+        "  chargeur {} ; mémoire {:#010x}..{:#010x} ({} Kio)",
+        i.version,
+        i.flash_start,
+        i.flash_end,
+        i.flash_end.saturating_sub(i.flash_start) / 1024
+    );
 }

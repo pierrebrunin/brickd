@@ -239,7 +239,36 @@ async fn dispatch(d: Arc<Daemon>, req: Request, out: Out) -> Result<Value> {
             .await?;
             ok()
         }
-        method::HUB_FIRMWARE_FLASH => bail!("mise à jour du firmware : pas encore disponible"),
+        method::HUB_FIRMWARE_INFO => {
+            let t: ipc::BootloaderTarget = params(p).unwrap_or_default();
+            json(crate::firmware::info(&d.bt, t.address.as_deref()).await?)
+        }
+        method::HUB_FIRMWARE_FLASH => {
+            let f: ipc::FirmwareFlash = params(p)?;
+            tracing::warn!(
+                "écriture d'un firmware ({} octets) sur {}",
+                f.data.len(),
+                f.address
+            );
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let forward = {
+                let out = out.clone();
+                tokio::spawn(async move {
+                    while let Some(p) = rx.recv().await {
+                        if !out.event(&p).await {
+                            break;
+                        }
+                    }
+                })
+            };
+            let r =
+                crate::firmware::flash(&d.bt, &f.address, &f.data, f.hub_type, |p| tx.send(p).is_ok()).await;
+            drop(tx);
+            let _ = forward.await;
+            r?;
+            tracing::info!("firmware écrit, le hub redémarre");
+            ok()
+        }
         method::CONTROLLER_LIST => json(controller_list(&d).await),
         method::CONTROLLER_SCAN => controller_scan(&d, out).await,
         method::CONTROLLER_PAIR => controller_pair(&d, params(p)?).await,

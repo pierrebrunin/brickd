@@ -83,6 +83,21 @@ Sécurité : si la manette se déconnecte, ses moteurs s'arrêtent ; maintenir l
 bouton Xbox une seconde arrête tout ; l'arrêt du service remet tous les
 moteurs à zéro.
 
+## Firmware des hubs LEGO (expérimental)
+
+```sh
+brickctl hub firmware info loco          # version du firmware LEGO
+brickctl hub firmware info boot          # hub en mode mise à jour
+brickctl hub firmware flash image.bin    # image binaire complète fournie par vous
+```
+
+Mode mise à jour : hub éteint, maintenir le bouton jusqu'au clignotement
+violet. brickd ne télécharge aucun firmware. Pour une archive Pybricks
+(`.zip`), utiliser `pybricksdev flash`.
+
+Un hub sous Pybricks se pilote avec le type `pybricks`, après avoir téléversé
+une fois `packaging/pybricks/brickd_hub.py` sur le hub.
+
 ## Configuration
 
 Fichiers TOML lisibles et modifiables à la main (`brickctl creation edit`

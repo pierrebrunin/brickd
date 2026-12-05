@@ -232,6 +232,70 @@ pub fn decode(bytes: &[u8]) -> Option<Message> {
     })
 }
 
+/// Version au format LWP3 (BCD) : « majeur.mineur.correctif.build ».
+pub fn decode_version(v: u32) -> String {
+    format!(
+        "{}.{}.{:02x}.{:04x}",
+        (v >> 28) & 0x7,
+        (v >> 24) & 0xF,
+        (v >> 16) & 0xFF,
+        v & 0xFFFF
+    )
+}
+
+/// Chargeur d'amorçage des hubs LEGO (mise à jour du firmware).
+pub mod boot {
+    pub const SERVICE: &str = "00001625-1212-efde-1623-785feabcd123";
+    pub const CHARACTERISTIC: &str = "00001626-1212-efde-1623-785feabcd123";
+    pub const ERASE_FLASH: u8 = 0x11;
+    pub const PROGRAM_FLASH: u8 = 0x22;
+    pub const START_APP: u8 = 0x33;
+    pub const INIT_LOADER: u8 = 0x44;
+    pub const GET_INFO: u8 = 0x55;
+    pub const GET_CHECKSUM: u8 = 0x66;
+    /// Octets de données par trame d'écriture (trame BLE de 20 octets).
+    pub const CHUNK: usize = 14;
+
+    pub fn init_loader(size: u32) -> Vec<u8> {
+        let mut v = vec![INIT_LOADER];
+        v.extend_from_slice(&size.to_le_bytes());
+        v
+    }
+
+    pub fn program(address: u32, data: &[u8]) -> Vec<u8> {
+        let mut v = vec![PROGRAM_FLASH, data.len() as u8];
+        v.extend_from_slice(&address.to_le_bytes());
+        v.extend_from_slice(data);
+        v
+    }
+
+    /// Somme de contrôle calculée par le chargeur : OU exclusif des octets.
+    pub fn checksum(data: &[u8]) -> u8 {
+        data.iter().fold(0, |a, b| a ^ b)
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Info {
+        pub version: u32,
+        pub start: u32,
+        pub end: u32,
+        pub hub_type: u8,
+    }
+
+    pub fn parse_info(r: &[u8]) -> Option<Info> {
+        if r.len() < 14 || r[0] != GET_INFO {
+            return None;
+        }
+        let u = |i: usize| u32::from_le_bytes([r[i], r[i + 1], r[i + 2], r[i + 3]]);
+        Some(Info {
+            version: u(1),
+            start: u(5),
+            end: u(9),
+            hub_type: r[13],
+        })
+    }
+}
+
 /// Informations lues dans les données fabricant d'une annonce BLE
 /// (identifiant fabricant 0x0397 déjà retiré).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -359,6 +423,25 @@ mod tests {
         let a = parse_manufacturer_data(&[0x00, 0x41, 0x07, 0x00, 0x00, 0x00]).unwrap();
         assert_eq!(a.system_type, 0x41);
         assert!(!a.button_pressed);
+    }
+
+    #[test]
+    fn version() {
+        assert_eq!(decode_version(0x1100_0000 | 0x0002_0013), "1.1.02.0013");
+    }
+
+    #[test]
+    fn chargeur() {
+        let p = boot::program(0x0800_8000, &[1, 2, 3]);
+        assert_eq!(p, vec![0x22, 3, 0x00, 0x80, 0x00, 0x08, 1, 2, 3]);
+        assert_eq!(boot::checksum(&[0x0F, 0xF0, 0x01]), 0xFE);
+        let mut r = vec![0x55];
+        r.extend(0x0001_0203u32.to_le_bytes());
+        r.extend(0x0800_8000u32.to_le_bytes());
+        r.extend(0x0804_0000u32.to_le_bytes());
+        r.push(0x41);
+        let i = boot::parse_info(&r).unwrap();
+        assert_eq!((i.start, i.end, i.hub_type), (0x0800_8000, 0x0804_0000, 0x41));
     }
 
     #[test]

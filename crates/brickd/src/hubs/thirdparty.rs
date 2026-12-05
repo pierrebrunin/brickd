@@ -316,6 +316,7 @@ mod tests {
             rssi: None,
             devices: vec![],
             last_error: None,
+            firmware: None,
         };
         CircuitCubes.notification(b"3.75", &mut st);
         assert_eq!(st.battery, Some(50));

@@ -58,6 +58,8 @@ pub mod method {
     pub const HUB_OFF: &str = "hub.off";
     /// [`super::HubTarget`] : libère la connexion ouverte par l'assistant.
     pub const HUB_RELEASE: &str = "hub.release";
+    /// [`super::BootloaderTarget`] → [`super::BootloaderInfo`] : hub en mode mise à jour.
+    pub const HUB_FIRMWARE_INFO: &str = "hub.firmware.info";
     /// [`super::FirmwareFlash`] : flux de [`super::FirmwareProgress`].
     pub const HUB_FIRMWARE_FLASH: &str = "hub.firmware.flash";
     /// → `Vec<`[`super::GamepadInfo`]`>` : manettes connectées et appairées.
@@ -139,13 +141,33 @@ pub struct HubTest {
     pub duration_ms: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FirmwareFlash {
-    /// Chemin du fichier firmware, lisible par le démon.
-    pub path: String,
-    /// Adresse du hub en mode bootloader (sinon le premier trouvé).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BootloaderTarget {
+    /// Adresse du hub en mode mise à jour (sinon le premier trouvé).
     #[serde(default)]
     pub address: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BootloaderInfo {
+    pub address: String,
+    /// Version du chargeur d'amorçage.
+    pub version: String,
+    pub flash_start: u32,
+    pub flash_end: u32,
+    /// Identifiant du modèle (même valeur que le « system type » LWP3).
+    pub hub_type: u8,
+    pub hub_label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FirmwareFlash {
+    pub address: String,
+    /// Image complète du firmware (envoyée par le client : le démon n'a pas
+    /// accès aux dossiers personnels).
+    pub data: Vec<u8>,
+    /// Modèle attendu ; l'écriture est refusée si le hub ne correspond pas.
+    pub hub_type: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -224,6 +246,9 @@ pub struct HubStatus {
     pub rssi: Option<i16>,
     pub devices: Vec<PortDevice>,
     pub last_error: Option<String>,
+    /// Version du firmware (hubs LWP3).
+    #[serde(default)]
+    pub firmware: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

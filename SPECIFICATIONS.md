@@ -671,6 +671,15 @@ chaque lot : une régression sur ce couple bloque la version.
 
 ---
 
+## 9 bis. État d'avancement (2026-12-05)
+
+| Lot | Réalisé | Reste à faire |
+|---|---|---|
+| 1 | Démon, City Hub 88009 (LWP3), manettes evdev dont la Xbox déjà appairée, mapping complet (boutons, axes, crans, pas, bascules, actions, combinaisons, profils hérités), failsafe, socket de contrôle, toutes les commandes et assistants de `brickctl`, service systemd | **Validation sur le matériel réel** (City Hub + manette Xbox) |
+| 2 | Technic, Move, Duplo, Spike par le pilote LWP3 commun ; télécommande 88010 ; servos alignés sur la position absolue des moteurs angulaires, assistant `hub servo` ; pas à pas ; modèles train/voiture/chenille ; binaires x86_64, aarch64, armv7 | Essais sur ces hubs |
+| 3 | SBrick/SBrick Plus, BuWizz 2/3, Circuit Cubes, WeDo 2.0 (expérimentaux) ; séquences ; multi-manettes ; claviers en option | Essais sur ces hubs |
+| 4 | Mise à jour du firmware par le chargeur LEGO (image binaire complète) ; pilote Pybricks + programme du hub ; version du firmware dans `status` | Mould King, CaDA, PFx Brick (protocoles à documenter sur matériel) ; gyroscopes des manettes ; import BrickController 2 ; archives Pybricks (`.zip`) : passer par `pybricksdev flash` |
+
 ## 10. Questions ouvertes
 
 1. Une création active à la fois, ou plusieurs en parallèle (une par manette) ?

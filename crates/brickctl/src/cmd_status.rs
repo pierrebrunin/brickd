@@ -48,7 +48,10 @@ pub fn status() -> Result<()> {
                 brick_core::ipc::LinkState::Error => h.state.label().red().to_string(),
                 _ => h.state.label().yellow().to_string(),
             };
-            let batt = h.battery.map(|b| format!("batterie {b} %")).unwrap_or_default();
+            let mut batt = h.battery.map(|b| format!("batterie {b} %")).unwrap_or_default();
+            if let Some(fw) = &h.firmware {
+                batt.push_str(&ui::dim(format!("  firmware {fw}")));
+            }
             println!(
                 "  {:<12} {:<28} {:<17} {:<12} {} {}",
                 h.name,

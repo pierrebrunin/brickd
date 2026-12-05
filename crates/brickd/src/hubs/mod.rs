@@ -6,6 +6,7 @@
 //! connexion, la reprise après déconnexion et le failsafe sont communs.
 
 pub mod lwp3;
+pub mod pybricks;
 pub mod thirdparty;
 
 use crate::bt::{self, Bt};
@@ -99,6 +100,7 @@ pub fn protocol_for(spec: &HubSpec) -> Option<Box<dyn Protocol>> {
         HubKind::Buwizz2 | HubKind::Buwizz3 => Box::new(thirdparty::Buwizz::new(spec.kind)),
         HubKind::CircuitCubes => Box::new(thirdparty::CircuitCubes),
         HubKind::LegoWedo2 => Box::new(thirdparty::Wedo2),
+        HubKind::Pybricks => Box::new(pybricks::Pybricks::new()),
         _ => return None,
     })
 }
@@ -167,6 +169,7 @@ impl HubHandle {
             rssi: None,
             devices: vec![],
             last_error: None,
+            firmware: None,
         }));
         let (targets, targets_rx) = watch::channel(BTreeMap::new());
         let (commands, commands_rx) = mpsc::channel(16);
@@ -309,14 +312,14 @@ impl Runner {
                 }
             }
             let _ = self.connected.send(false);
-            if let Some(tx) = &self.spec.inputs {
-                if std::mem::take(&mut self.announced) {
-                    let _ = tx
-                        .send(InputMsg::Removed {
-                            path: self.input_path(),
-                        })
-                        .await;
-                }
+            if let Some(tx) = &self.spec.inputs
+                && std::mem::take(&mut self.announced)
+            {
+                let _ = tx
+                    .send(InputMsg::Removed {
+                        path: self.input_path(),
+                    })
+                    .await;
             }
             // Les commandes reçues pendant la déconnexion sont sans objet.
             while let Ok(c) = self.commands.try_recv() {

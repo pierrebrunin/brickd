@@ -83,6 +83,7 @@ impl Protocol for Lwp3 {
         let mut f = vec![
             lwp3::property_enable_updates(lwp3::prop::BATTERY_VOLTAGE),
             lwp3::property_request(lwp3::prop::BATTERY_VOLTAGE),
+            lwp3::property_request(lwp3::prop::FW_VERSION),
         ];
         if self.kind == HubKind::LegoRemote {
             f.push(lwp3::input_format_setup(0, MODE_RCKEY, 1, true));
@@ -178,14 +179,19 @@ impl Protocol for Lwp3 {
                     if let Some(p) = self.servos.get(&port) {
                         out.push(servo_frame(port, 0.0, *p));
                     }
-                } else if self.kind == HubKind::LegoRemote && port <= 1 {
-                    if let Some(v) = data.first() {
-                        self.remote_key(port as usize, lwp3::decode_remote_key(*v));
-                    }
+                } else if self.kind == HubKind::LegoRemote
+                    && port <= 1
+                    && let Some(v) = data.first()
+                {
+                    self.remote_key(port as usize, lwp3::decode_remote_key(*v));
                 }
             }
             Some(Message::HubProperty { property, data }) => match property {
                 lwp3::prop::BATTERY_VOLTAGE => status.battery = data.first().copied(),
+                lwp3::prop::FW_VERSION if data.len() >= 4 => {
+                    let v = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+                    status.firmware = Some(lwp3::decode_version(v));
+                }
                 lwp3::prop::BUTTON if self.kind == HubKind::LegoRemote => {
                     let pressed = data.first().is_some_and(|b| *b != 0);
                     self.inputs
@@ -252,6 +258,7 @@ mod tests {
             rssi: None,
             devices: vec![],
             last_error: None,
+            firmware: None,
         }
     }
 

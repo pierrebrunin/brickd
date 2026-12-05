@@ -150,6 +150,13 @@ pub async fn classify_hub(dev: &Device) -> Option<Classified> {
             bootloader: true,
         });
     }
+    // Un hub sous Pybricks peut garder les données fabricant LEGO.
+    if uuids.contains(&PYBRICKS_SERVICE) {
+        return Some(Classified {
+            kind: Some(HubKind::Pybricks),
+            bootloader: false,
+        });
+    }
     if let Some(data) = mdata.get(&lwp3::MANUFACTURER_ID)
         && let Some(adv) = lwp3::parse_manufacturer_data(data)
         && let Some(kind) = HubKind::from_lwp3_system_type(adv.system_type)
@@ -168,12 +175,6 @@ pub async fn classify_hub(dev: &Device) -> Option<Classified> {
     if let Some(kind) = crate::hubs::classify_other(&uuids, &mdata, &name) {
         return Some(Classified {
             kind: Some(kind),
-            bootloader: false,
-        });
-    }
-    if uuids.contains(&PYBRICKS_SERVICE) {
-        return Some(Classified {
-            kind: Some(HubKind::Pybricks),
             bootloader: false,
         });
     }
