@@ -50,7 +50,7 @@ for t in $TARGETS; do
     OUT=dist/brickd-$VERSION-$t
     rm -rf "$OUT" && mkdir -p "$OUT"
     cp "target/release-build/$TRIPLE/release/brickd" "target/release-build/$TRIPLE/release/brickctl" "$OUT/"
-    cp -r packaging examples README.md "$OUT/"
+    cp -r packaging examples docs README.md README.fr.md "$OUT/"
     cp scripts/install.sh "$OUT/"
     tar -C dist -czf "$OUT.tar.gz" "brickd-$VERSION-$t"
     rm -rf "$OUT"

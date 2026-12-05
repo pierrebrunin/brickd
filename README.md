@@ -1,188 +1,196 @@
 # brickd
 
-Piloter des hubs Bluetooth (LEGO Powered Up…) avec une manette de jeu, depuis
-un PC ou un Raspberry Pi sous Linux, sans téléphone ni interface graphique.
+*[Français](README.fr.md) · Step-by-step tutorial: [docs/TUTORIAL.md](docs/TUTORIAL.md)*
 
-- `brickd` : le démon (service systemd) qui se connecte aux hubs et aux
-  manettes et applique le mapping ;
-- `brickctl` : la configuration en ligne de commande, avec des assistants.
+Drive Bluetooth hubs (LEGO Powered Up…) with a gamepad, from a Linux PC or a
+Raspberry Pi: no phone, no graphical interface.
 
-Matériel de référence : **LEGO City Hub 88009** et **manette Xbox Wireless
-Controller** en Bluetooth. Les autres modèles sont listés par
-`brickctl hub types` avec leur niveau de support (voir
-[SPECIFICATIONS.md](SPECIFICATIONS.md)).
+- `brickd`: the daemon (systemd service) that connects to hubs and
+  controllers and applies the mapping;
+- `brickctl`: command-line configuration, with wizards.
 
-## Plateformes
+Reference hardware: **LEGO City Hub 88009** and **Xbox Wireless Controller**
+over Bluetooth. Other models are listed by `brickctl hub types` with their
+support level (see [SPECIFICATIONS.md](SPECIFICATIONS.md), in French).
 
-Linux x86_64 (PC), aarch64 (Raspberry Pi 3/4/5 sous système 64 bits,
-recommandé) et armv7 (Raspberry Pi sous système 32 bits). glibc ≥ 2.34 :
-Raspberry Pi OS bookworm, Debian 12, Ubuntu 22.04 ou plus récents. Seul BlueZ
-(`bluetooth.service`) est requis sur la cible.
+New here? Follow the **[tutorial](docs/TUTORIAL.md)**: from installing the
+service to driving a train with a gamepad.
 
-## Prérequis : Bluetooth (BlueZ)
+## Platforms
+
+Linux x86_64 (PC), aarch64 (Raspberry Pi 3/4/5 with a 64-bit OS,
+recommended) and armv7 (Raspberry Pi with a 32-bit OS). glibc ≥ 2.34:
+Raspberry Pi OS bookworm, Debian 12, Ubuntu 22.04 or newer. BlueZ
+(`bluetooth.service`) is the only runtime requirement.
+
+## Prerequisite: Bluetooth (BlueZ)
 
 ```sh
 sudo apt update
 sudo apt install bluez
-sudo apt install pi-bluetooth      # Raspberry Pi OS : démarre la puce intégrée
+sudo apt install pi-bluetooth      # Raspberry Pi OS: starts the built-in chip
 sudo systemctl enable --now bluetooth
 ```
 
-Vérifier (redémarrer d'abord après l'installation de `pi-bluetooth`) :
+Check (reboot first if you just installed `pi-bluetooth`):
 
 ```sh
-bluetoothctl list                   # une ligne « Controller … »
-sudo btmgmt info | grep -i settings # « le » (Bluetooth basse consommation) présent
-bluetoothctl --timeout 15 scan le   # hub allumé : « Smart Hub » ou 90:84:2B:…
+bluetoothctl list                   # one "Controller …" line
+sudo btmgmt info | grep -i settings # "le" (Bluetooth Low Energy) is listed
+bluetoothctl --timeout 15 scan le   # hub switched on: "Smart Hub" or 90:84:2B:…
 ```
 
-Si `bluetoothctl list` n'affiche rien : `sudo rfkill unblock bluetooth`, et
-retirer une éventuelle ligne `dtoverlay=disable-bt` de
-`/boot/firmware/config.txt` (Raspberry Pi), puis redémarrer.
+If `bluetoothctl list` prints nothing: `sudo rfkill unblock bluetooth`, and
+remove any `dtoverlay=disable-bt` line from `/boot/firmware/config.txt`
+(Raspberry Pi), then reboot.
 
-Raspberry Pi 3/4/5, Zero W et Zero 2 W ont le Bluetooth intégré ; Pi 1 et 2 :
-dongle USB. Sur Pi 3 et Zero, Bluetooth et Wi-Fi 2,4 GHz partagent la même
-radio : en cas de coupures, Ethernet ou un dongle Bluetooth USB
-(`adapter = "hci1"` dans `/etc/brickd/brickd.toml`).
+Raspberry Pi 3/4/5, Zero W and Zero 2 W have built-in Bluetooth; Pi 1 and 2
+need a USB dongle that supports **Bluetooth Low Energy** (Bluetooth 4.0 or
+later). On Pi 3 and Zero, Bluetooth and 2.4 GHz Wi-Fi share the same radio:
+if the link drops, use Ethernet or a USB Bluetooth dongle
+(`adapter = "hci1"` in `/etc/brickd/brickd.toml`).
 
-Une fois brickd installé, `brickctl doctor` refait ces vérifications.
+Once brickd is installed, `brickctl doctor` runs these checks again.
 
 ## Installation
 
-Dernière version, sur PC ou Raspberry Pi (détecte l'architecture, vérifie la
-somme de contrôle, demande s'il faut installer le service systemd) :
+Latest release, on a PC or a Raspberry Pi (detects the architecture, verifies
+the checksum, asks whether to install the systemd service):
 
 ```sh
 curl -fsSL https://github.com/pierrebrunin/brickd/releases/latest/download/get.sh | sh
 ```
 
-Options, après `sh -s --` :
+Options, after `sh -s --`:
 
-| Option | Effet |
+| Option | Effect |
 |---|---|
-| `--dev` | dernière version de développement (branche `main`) |
-| `--version 0.2.0` | version précise |
-| `--service` / `--no-service` | répond d'avance à la question du service |
+| `--dev` | latest development build (`main` branch) |
+| `--version 0.2.0` | a specific version |
+| `--service` / `--no-service` | answers the service question in advance |
 
-Version de développement, avant toute version publiée :
+Development build, before any release is published:
 
 ```sh
 curl -fsSL https://github.com/pierrebrunin/brickd/releases/download/dev/get.sh | sh -s -- --dev
 ```
 
-Relancer la même commande met à jour (le service est redémarré s'il tourne).
+Running the same command again updates brickd (the service is restarted if
+it is running).
 
-Depuis une archive téléchargée à la main (`brickd-<cible>.tar.gz`) :
+From a manually downloaded archive (`brickd-<target>.tar.gz`):
 
 ```sh
 tar xzf brickd-aarch64.tar.gz
 sudo brickd-*/install.sh
 ```
 
-Depuis les sources, sur la machine cible :
+From source, on the target machine:
 
 ```sh
 cargo build --release
 sudo install -m755 target/release/brickd target/release/brickctl /usr/local/bin/
-sudo brickctl service install     # utilisateur brickd, droits D-Bus, unité systemd
+sudo brickctl service install     # brickd user, D-Bus rights, systemd unit
 ```
 
-`service install` ajoute aussi votre utilisateur au groupe `brickd` (accès au
-socket de contrôle) : se reconnecter ensuite.
+`service install` also adds your user to the `brickd` group (access to the
+control socket): log out and back in afterwards.
 
-Le hub doit avoir le firmware LEGO d'origine (un hub passé sous Pybricks ne
-parle plus le protocole LEGO).
+Hubs must run the original LEGO firmware (a hub flashed with Pybricks no
+longer speaks the LEGO protocol; see [below](#lego-hub-firmware-experimental)).
 
-## Première configuration
+## First-time setup
 
 ```sh
 brickctl setup
 ```
 
-L'assistant enchaîne :
+The wizard walks through:
 
-1. création (un modèle LEGO = une création) ;
-2. recherche et ajout des hubs : la LED clignote pour savoir lequel est
-   lequel, puis pour chaque port « à quoi sert-il ? » (traction, lumières,
-   direction, grue) et test du sens ;
-3. ajout de la manette : une manette déjà appairée au PC est reprise telle
-   quelle, il suffit de l'allumer ;
-4. mapping : un modèle (train, voiture, chenille) propose une disposition
-   complète, puis l'écran manette montre ce que fait chaque commande ; pour
-   en changer une, appuyer dessus sur la manette ;
-5. démarrage automatique au boot.
+1. the creation (one LEGO model = one creation);
+2. searching and adding hubs: the LED blinks so you know which is which,
+   then for each port "what is it for?" (traction, lights, steering, crane)
+   and a direction test;
+3. adding the controller: a controller already paired with the computer is
+   reused as is, just switch it on;
+4. mapping: a template (train, car, tracked vehicle) suggests a complete
+   layout, then the controller screen shows what each control does; to
+   change one, press it on the controller;
+5. automatic start at boot.
 
-Chaque étape existe aussi seule : `brickctl hub add`, `brickctl controller add`,
-`brickctl map`.
+Each step also exists on its own: `brickctl hub add`,
+`brickctl controller add`, `brickctl map`. The [tutorial](docs/TUTORIAL.md)
+details each of them.
 
-## Au quotidien
-
-```sh
-brickctl status        # hubs, batterie, manettes, profil
-brickctl monitor       # entrées et sorties en direct
-brickctl stop          # arrêt de tous les moteurs
-brickctl profile use manoeuvre
-brickctl doctor        # diagnostic
-```
-
-Sécurité : si la manette se déconnecte, ses moteurs s'arrêtent ; maintenir le
-bouton Xbox une seconde arrête tout ; l'arrêt du service remet tous les
-moteurs à zéro.
-
-Piles : un hub connecté ne s'éteint pas de lui-même. brickd l'éteint après
-10 minutes sans commande de manette ni moteur en marche (`idle_off_min` dans
-`brickd.toml`, 0 pour ne jamais l'éteindre) ; un appui sur son bouton le
-rallume et brickd s'y reconnecte.
-
-## Firmware des hubs LEGO (expérimental)
+## Day to day
 
 ```sh
-brickctl hub firmware info loco          # version du firmware LEGO
-brickctl hub firmware info boot          # hub en mode mise à jour
-brickctl hub firmware flash image.bin    # image binaire complète fournie par vous
+brickctl status        # hubs, battery, controllers, profile
+brickctl monitor       # live inputs and outputs
+brickctl stop          # stop all motors
+brickctl profile use shunting
+brickctl doctor        # diagnostics
 ```
 
-Mode mise à jour : hub éteint, maintenir le bouton jusqu'au clignotement
-violet. brickd ne télécharge aucun firmware. Pour une archive Pybricks
-(`.zip`), utiliser `pybricksdev flash`.
+Safety: if the controller disconnects, its motors stop; holding the Xbox
+button for one second stops everything; stopping the service sets every
+motor to zero.
 
-Un hub sous Pybricks se pilote avec le type `pybricks`, après avoir téléversé
-une fois `packaging/pybricks/brickd_hub.py` sur le hub.
+Batteries: a connected hub never switches itself off. brickd switches it off
+after 10 minutes without controller input or running motor (`idle_off_min`
+in `brickd.toml`, 0 to never switch off); pressing its button turns it back
+on and brickd reconnects.
 
-## Langue
+## LEGO hub firmware (experimental)
 
-Messages en français si la langue du système est le français, en anglais
-sinon (`LC_ALL`, `LC_MESSAGES`, `LANG`, puis `/etc/locale.conf` pour le
-service). Pour forcer : `BRICKD_LANG=en brickctl …`, ou `language = "en"`
-dans `/etc/brickd/brickd.toml` pour le démon.
+```sh
+brickctl hub firmware info loco          # LEGO firmware version
+brickctl hub firmware info boot          # hub in update mode
+brickctl hub firmware flash image.bin    # full binary image, supplied by you
+```
+
+Update mode: with the hub off, hold the button until it blinks purple.
+brickd does not download any firmware. For a Pybricks archive (`.zip`), use
+`pybricksdev flash`.
+
+A hub running Pybricks is driven with the `pybricks` type, after uploading
+`packaging/pybricks/brickd_hub.py` to the hub once.
+
+## Language
+
+Messages are in French if the system language is French, in English
+otherwise (`LC_ALL`, `LC_MESSAGES`, `LANG`, then `/etc/locale.conf` for the
+service). To force it: `BRICKD_LANG=en brickctl …`, or `language = "en"` in
+`/etc/brickd/brickd.toml` for the daemon.
 
 ## Configuration
 
-Fichiers TOML lisibles et modifiables à la main (`brickctl creation edit`
-valide avant d'enregistrer) :
+Plain TOML files, readable and editable by hand (`brickctl creation edit`
+validates before saving):
 
-| Fichier | Rôle |
+| File | Purpose |
 |---|---|
-| `/etc/brickd/brickd.toml` | réglages du démon (fréquence, arrêt d'urgence, vibrations) |
-| `/etc/brickd/creations/*.toml` | créations : hubs, manettes, profils, associations |
-| `/var/lib/brickd/state.toml` | création et profils actifs |
+| `/etc/brickd/brickd.toml` | daemon settings (rate, emergency stop, rumble, idle switch-off) |
+| `/etc/brickd/creations/*.toml` | creations: hubs, controllers, profiles, bindings |
+| `/var/lib/brickd/state.toml` | active creation and profiles |
 
-Exemple complet commenté : [examples/train.toml](examples/train.toml).
+Full commented example: [examples/train.toml](examples/train.toml).
 
-## Développement
+## Development
 
-Construire les archives localement (docker ou podman) :
+Build the archives locally (docker or podman):
 
 ```sh
-scripts/build-release.sh            # x86_64, aarch64 et armv7
-scripts/build-release.sh aarch64    # une seule cible
+scripts/build-release.sh            # x86_64, aarch64 and armv7
+scripts/build-release.sh aarch64    # a single target
 ```
 
-GitHub Actions (`.github/workflows/build.yml`) vérifie chaque push et pull
-request (formatage, clippy, tests) et construit les trois cibles :
+GitHub Actions (`.github/workflows/build.yml`) checks every push and pull
+request (formatting, clippy, tests, virtual gamepads through uinput) and
+builds the three targets:
 
-- push sur `main` : pré-version `dev`, remplacée à chaque push ;
-- tag `vX.Y.Z` (égal à la version de `Cargo.toml`) : version publiée.
+- push to `main`: `dev` pre-release, replaced on every push;
+- tag `vX.Y.Z` (matching the version in `Cargo.toml`): published release.
 
 ```sh
 git tag v0.1.0 && git push origin v0.1.0
@@ -190,18 +198,19 @@ git tag v0.1.0 && git push origin v0.1.0
 
 ```sh
 cargo test --workspace
-# Lancer le démon sans l'installer :
+# Run the daemon without installing it:
 export BRICKD_CONFIG_DIR=$PWD/dev/etc BRICKD_STATE_DIR=$PWD/dev/state BRICKD_SOCKET=/tmp/brickd.sock
 cargo run -p brickd &
 cargo run -p brickctl -- status
 ```
 
-Sans le groupe `input`, le démon lancé à la main ne voit que les manettes
-auxquelles systemd-logind donne accès à l'utilisateur connecté.
+Without the `input` group, a daemon started by hand only sees the controllers
+that systemd-logind grants to the logged-in user.
 
-Organisation :
+Layout:
 
-- `crates/brick-core` : configuration, moteur de mapping, protocole LWP3,
-  noms des commandes ; sans entrées/sorties, entièrement testé ;
-- `crates/brickd` : démon (BlueZ via `bluer`, manettes via `evdev`) ;
-- `crates/brickctl` : CLI (`clap`, `inquire`).
+- `crates/brick-core`: configuration, mapping engine, LWP3 protocol, control
+  names, gamepad fixtures; no I/O, fully tested;
+- `crates/brickd`: daemon (BlueZ through `bluer`, controllers through
+  `evdev`);
+- `crates/brickctl`: CLI (`clap`, `inquire`).

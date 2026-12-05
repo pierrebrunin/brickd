@@ -61,7 +61,7 @@ fi
 previous=$(/usr/local/bin/brickctl --version 2>/dev/null || true)
 install -m755 brickd brickctl /usr/local/bin/
 install -d /usr/share/doc/brickd
-cp -r examples README.md /usr/share/doc/brickd/
+cp -r examples docs README.md README.fr.md /usr/share/doc/brickd/
 now=$(/usr/local/bin/brickctl --version)
 if [ -n "$previous" ]; then
     echo "$(t "brickd mis à jour" "brickd updated"): $previous → $now"
