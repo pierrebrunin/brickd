@@ -1,5 +1,7 @@
 # Tutorial: from zero to a train driven by a gamepad
 
+*[Version française](TUTORIEL.md)*
+
 This tutorial takes you, step by step, from a bare Linux machine to a LEGO
 train driven with a gamepad:
 

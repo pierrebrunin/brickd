@@ -1,6 +1,6 @@
 # brickd
 
-*[English](README.md) · Tutoriel pas à pas (en anglais) : [docs/TUTORIAL.md](docs/TUTORIAL.md)*
+*[English](README.md) · Tutoriel pas à pas : [docs/TUTORIEL.md](docs/TUTORIEL.md)*
 
 Piloter des hubs Bluetooth (LEGO Powered Up…) avec une manette de jeu, depuis
 un PC ou un Raspberry Pi sous Linux, sans téléphone ni interface graphique.
@@ -115,7 +115,7 @@ L'assistant enchaîne :
 5. démarrage automatique au boot.
 
 Chaque étape existe aussi seule : `brickctl hub add`, `brickctl controller add`,
-`brickctl map`.
+`brickctl map`. Le [tutoriel](docs/TUTORIEL.md) les détaille une par une.
 
 ## Au quotidien
 
