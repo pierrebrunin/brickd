@@ -455,6 +455,7 @@ async fn hub_scan(d: &Arc<Daemon>, p: ipc::ScanParams, out: Out) -> Result<Value
                 rssi,
                 bootloader: c.bootloader,
                 known_as: known,
+                hardware: lego_hardware(&dev).await,
             })
         }
     };
@@ -756,4 +757,14 @@ async fn debug_adverts(d: &Arc<Daemon>, out: Out) -> Result<Value> {
         }
     }
     ok()
+}
+
+/// Modèle LEGO d'après le « modalias » BlueZ (v0397pXXXX), y compris sous
+/// un autre firmware que celui de LEGO.
+async fn lego_hardware(dev: &bluer::Device) -> Option<HubKind> {
+    let m = dev.modalias().await.ok().flatten()?;
+    if m.vendor != brick_core::lwp3::MANUFACTURER_ID as u32 {
+        return None;
+    }
+    HubKind::from_lwp3_system_type(m.product as u8)
 }

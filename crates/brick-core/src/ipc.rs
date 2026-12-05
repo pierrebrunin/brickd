@@ -288,6 +288,9 @@ pub struct ScannedHub {
     pub bootloader: bool,
     /// Nom du hub s'il est déjà déclaré dans la création active.
     pub known_as: Option<String>,
+    /// Modèle physique (hub LEGO sous un autre firmware, ex. Pybricks).
+    #[serde(default)]
+    pub hardware: Option<HubKind>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

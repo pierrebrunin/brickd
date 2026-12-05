@@ -85,6 +85,10 @@ fn support_label_padded(s: SupportLevel, width: usize) -> String {
 fn describe(h: &ScannedHub) -> String {
     let kind = match (h.kind, h.bootloader) {
         (_, true) => "hub LEGO en mode mise à jour".to_string(),
+        (Some(HubKind::Pybricks), _) => match h.hardware {
+            Some(hw) => format!("{} sous Pybricks", hw.info().label),
+            None => "hub sous Pybricks".to_string(),
+        },
         (Some(k), _) => k.to_string(),
         (None, _) => "hub LEGO (modèle inconnu)".to_string(),
     };
@@ -212,6 +216,18 @@ pub fn add(creation: Option<String>, seconds: u64) -> Result<Vec<String>> {
         let h = &candidates[i];
         let kind = h.kind.unwrap();
         let info = kind.info();
+        if kind == HubKind::Pybricks
+            && let Some(hw) = h.hardware
+        {
+            ui::warn(format!(
+                "ce {} est sous Pybricks. Pour le pilote de référence, remettre le firmware LEGO \
+                 (application LEGO Powered Up). Sinon, il faut y téléverser packaging/pybricks/brickd_hub.py",
+                hw.info().label
+            ));
+            if !ui::confirm("Continuer avec le pilote Pybricks (expérimental) ?", false)? {
+                continue;
+            }
+        }
         println!();
         ui::info(format!("{} {} : connexion…", info.label, h.address));
         if info.support == SupportLevel::Experimental {
