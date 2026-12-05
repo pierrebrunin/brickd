@@ -297,6 +297,6 @@ mod tests {
         d.remove_binding("conduite", 0).unwrap();
         let out = d.doc.to_string();
         assert!(out.contains("# Lumières : A allume ou éteint"));
-        assert_eq!(d.creation().unwrap().profiles["conduite"].bindings.len(), 7);
+        assert_eq!(d.creation().unwrap().profiles["conduite"].bindings.len(), 8);
     }
 }

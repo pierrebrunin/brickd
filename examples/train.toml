@@ -45,13 +45,23 @@ input = "pad1:X"
 target = "loco:A"
 action = "stop"
 
-# Conduite fine à la gâchette, en plus des crans.
+# Conduite progressive aux gâchettes, en plus des crans : RT avance, LT
+# recule (les deux s'additionnent, appuyées ensemble elles s'annulent).
 [[profiles.conduite.bindings]]
 input = "pad1:RT"
 target = "loco:A"
 mode = "axis"
 range = "positive"
 curve = "exponential"
+max = 80
+
+[[profiles.conduite.bindings]]
+input = "pad1:LT"
+target = "loco:A"
+mode = "axis"
+range = "positive"
+curve = "exponential"
+invert = true
 max = 80
 
 # Lumières : A allume ou éteint, la croix règle l'intensité.

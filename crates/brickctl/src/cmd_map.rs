@@ -106,7 +106,7 @@ pub enum SequenceCmd {
 pub const TEMPLATES: &[(&str, &str)] = &[
     (
         "train",
-        "train : vitesse par crans (+/−/stop), gâchette, lumières",
+        "train : crans (+/−), gâchettes avant/arrière, arrêt du train, arrêt général, lumières",
     ),
     (
         "voiture",
@@ -238,8 +238,8 @@ pub fn describe_binding(b: &Binding) -> String {
     let targets = b.target.list().join(", ");
     let what = if let Some(a) = b.action {
         match a {
-            Action::Stop => format!("arrêter {targets}"),
-            Action::StopAll => "tout arrêter".into(),
+            Action::Stop => format!("arrêter {targets} seulement"),
+            Action::StopAll => "ARRÊT GÉNÉRAL (tous les canaux)".into(),
             Action::ProfileNext => "profil suivant".into(),
             Action::ProfilePrev => "profil précédent".into(),
             Action::Profile => format!("profil « {} »", b.profile.clone().unwrap_or_default()),
@@ -490,8 +490,8 @@ fn free_binding(s: &mut Session) -> Result<bool> {
         "Marche / arrêt à chaque appui (bascule)",
         "Vitesse par crans (train)",
         "Augmenter ou diminuer par pas (lumière…)",
-        "Arrêter des canaux",
-        "Tout arrêter",
+        "Arrêter certains canaux (ex. le moteur seul)",
+        "Arrêt général (tous les canaux)",
         "Profil suivant",
         "Profil précédent",
     ]);
@@ -585,11 +585,11 @@ fn free_binding(s: &mut Session) -> Result<bool> {
             }
             return Ok(true);
         }
-        "Arrêter des canaux" => {
+        "Arrêter certains canaux (ex. le moteur seul)" => {
             b.action = Some(Action::Stop);
             b.target = targets(pick_channels(&c, "Canaux à arrêter :", &[], true)?);
         }
-        "Tout arrêter" => b.action = Some(Action::StopAll),
+        "Arrêt général (tous les canaux)" => b.action = Some(Action::StopAll),
         "Profil suivant" => b.action = Some(Action::ProfileNext),
         "Profil précédent" => b.action = Some(Action::ProfilePrev),
         "Lancer une séquence" => {
@@ -682,30 +682,24 @@ fn apply_template(s: &mut Session, name: &str) -> Result<()> {
                 steps: Some(steps),
                 ..Default::default()
             })?;
-            let (stop, _) = s.learn("Commande pour ARRÊTER le train (ex. X)…")?;
+            let (stop, _) = s.learn(&format!(
+                "Commande d'ARRÊT DU TRAIN : {} seulement, crans remis à zéro (ex. X)…",
+                motors.join(", ")
+            ))?;
             s.add(Binding {
                 input: stop,
                 target: targets(motors.clone()),
                 action: Some(Action::Stop),
                 ..Default::default()
             })?;
-            if ui::confirm("Conduite fine à la gâchette en plus des crans ?", false)? {
-                let (t, l) = s.learn("Appuyer sur la gâchette (ex. RT)…")?;
-                let mut b = Binding {
-                    input: t,
-                    target: targets(motors),
-                    mode: Some(Mode::Axis),
-                    curve: Some(Curve::Exponential),
-                    ..Default::default()
-                };
-                if l.kind() != ControlKind::Button {
-                    b.range = Some(if l.value >= 0.0 {
-                        Range::Positive
-                    } else {
-                        Range::Negative
-                    });
-                }
-                s.add(b)?;
+            if ui::confirm(
+                "Conduite progressive aux gâchettes (une pour avancer, une pour reculer) ?",
+                true,
+            )? {
+                let (t, l) = s.learn("Gâchette pour AVANCER (ex. RT)…")?;
+                s.add(trigger_binding(t, &l, &motors, false))?;
+                let (t, l) = s.learn("Gâchette pour RECULER (ex. LT)…")?;
+                s.add(trigger_binding(t, &l, &motors, true))?;
             }
             let lights = channels(&c, &[ChannelKind::Light]);
             if !lights.is_empty() && ui::confirm("Commandes pour les lumières ?", true)? {
@@ -848,9 +842,38 @@ fn apply_template(s: &mut Session, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Gâchette (ou axe) qui pousse les moteurs dans un sens, progressivement.
+fn trigger_binding(input: String, l: &Learned, motors: &[String], reverse: bool) -> Binding {
+    let mut b = Binding {
+        input,
+        target: targets(motors.to_vec()),
+        mode: Some(Mode::Axis),
+        curve: Some(Curve::Exponential),
+        invert: reverse,
+        ..Default::default()
+    };
+    if l.kind() != ControlKind::Button {
+        b.range = Some(if l.value >= 0.0 {
+            Range::Positive
+        } else {
+            Range::Negative
+        });
+    }
+    b
+}
+
 fn stop_all_binding(s: &mut Session) -> Result<()> {
-    if ui::confirm("Ajouter un bouton d'arrêt général ?", true)? {
-        let (i, _) = s.learn("Commande d'ARRÊT GÉNÉRAL (ex. B)…")?;
+    let all: Vec<String> = channels(&s.creation()?, &[])
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    let all = if all.is_empty() {
+        "tous les canaux".to_string()
+    } else {
+        all.join(", ")
+    };
+    if ui::confirm(&format!("Ajouter une commande d'ARRÊT GÉNÉRAL ({all}) ?"), true)? {
+        let (i, _) = s.learn(&format!("Commande d'ARRÊT GÉNÉRAL : {all} (ex. Y)…"))?;
         s.add(Binding {
             input: i,
             action: Some(Action::StopAll),
