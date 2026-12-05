@@ -708,12 +708,46 @@ async fn controller_connect(d: &Arc<Daemon>, m: ipc::Mac) -> Result<Value> {
     json(list.into_iter().find(|g| g.mac.as_deref() == Some(mac.as_str())))
 }
 
+/// Attend que BlueZ connaisse (de nouveau) l'appareil, découverte en cours.
+async fn wait_device(d: &Arc<Daemon>, addr: Address, timeout: Duration) -> Result<bluer::Device> {
+    let end = tokio::time::Instant::now() + timeout;
+    loop {
+        if d.bt.adapter.device_addresses().await?.contains(&addr) {
+            let dev = d.bt.device(addr)?;
+            if dev.rssi().await.ok().flatten().is_some() {
+                return Ok(dev);
+            }
+        }
+        if tokio::time::Instant::now() >= end {
+            bail!("manette introuvable : la remettre en mode appairage");
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
 async fn controller_pair(d: &Arc<Daemon>, m: ipc::Mac) -> Result<Value> {
     let addr = bt::parse_addr(&m.mac)?;
     let mac = bt::fmt_addr(addr);
-    let dev = d.bt.device(addr)?;
+    let mut dev = d.bt.device(addr)?;
     let _guard = d.bt.discover();
+    if dev.is_paired().await.unwrap_or(false) && !dev.is_connected().await.unwrap_or(false) {
+        // Appairage déjà connu du PC : il ne vaut que si la manette a gardé
+        // ses clés. Une manette en mode appairage les a souvent perdues
+        // (appairée ailleurs entre-temps) : on l'oublie et on recommence.
+        let ok = matches!(
+            tokio::time::timeout(Duration::from_secs(8), dev.connect()).await,
+            Ok(Ok(()))
+        );
+        if !ok {
+            tracing::info!("{mac} : ancien appairage refusé par la manette, on l'oublie");
+            d.bt.adapter
+                .remove_device(addr)
+                .await
+                .context("impossible d'oublier la manette")?;
+        }
+    }
     if !dev.is_paired().await.unwrap_or(false) {
+        dev = wait_device(d, addr, Duration::from_secs(30)).await?;
         tracing::info!("appairage de {mac}");
         tokio::time::timeout(Duration::from_secs(30), dev.pair())
             .await
