@@ -729,7 +729,7 @@ async fn controller_pair(d: &Arc<Daemon>, m: ipc::Mac) -> Result<Value> {
     let addr = bt::parse_addr(&m.mac)?;
     let mac = bt::fmt_addr(addr);
     let mut dev = d.bt.device(addr)?;
-    let _guard = d.bt.discover();
+    let mut guard = Some(d.bt.discover());
     if dev.is_paired().await.unwrap_or(false) && !dev.is_connected().await.unwrap_or(false) {
         // Appairage déjà connu du PC : il ne vaut que si la manette a gardé
         // ses clés. Une manette en mode appairage les a souvent perdues
@@ -748,12 +748,18 @@ async fn controller_pair(d: &Arc<Daemon>, m: ipc::Mac) -> Result<Value> {
     }
     if !dev.is_paired().await.unwrap_or(false) {
         dev = wait_device(d, addr, Duration::from_secs(30)).await?;
+        // Recherche arrêtée pendant l'appairage : sur les puces Wi-Fi/Bluetooth
+        // combinées, elle perturbe la liaison et la manette abandonne.
+        guard.take();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let _ = dev.set_trusted(true).await;
         tracing::info!("appairage de {mac}");
         tokio::time::timeout(Duration::from_secs(30), dev.pair())
             .await
             .context("délai d'appairage dépassé")?
             .context("appairage refusé")?;
     }
+    guard.take();
     dev.set_trusted(true)
         .await
         .context("impossible de marquer la manette de confiance")?;
