@@ -5,6 +5,7 @@
 extern crate brick_core;
 
 mod bt;
+mod control;
 mod daemon;
 mod firmware;
 mod hubs;

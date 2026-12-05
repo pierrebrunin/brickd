@@ -1,12 +1,13 @@
 //! État central du démon : création active, moteur de mapping, hubs, manettes.
 
 use crate::bt::{self, Bt};
+use crate::control::Control;
 use crate::hubs::{ChannelParams, Command, HubHandle, HubSpec};
-use crate::input::{GamepadDev, InputMsg, Inputs};
+use crate::input::{InputMsg, Inputs};
 use anyhow::{Result, anyhow};
 use bluer::Address;
 use brick_core::catalog::{HubKind, led_color_index};
-use brick_core::config::{self, ControllerType, Creation, Issue, Settings};
+use brick_core::config::{self, ControllerType, Issue, Settings};
 use brick_core::engine::{Effect, Engine};
 use brick_core::ipc::{self, ControllerStatus, OutputsSnapshot, Status};
 use std::collections::{BTreeMap, HashMap};
@@ -30,56 +31,13 @@ pub struct Core {
     pub creation: Option<String>,
     pub creation_error: Option<String>,
     pub issues: Vec<Issue>,
-    pub engine: Option<Engine>,
     pub hubs: BTreeMap<String, Arc<HubHandle>>,
     /// Télécommandes LEGO (alias → connexion).
     pub remotes: BTreeMap<String, Arc<HubHandle>>,
     /// Connexions ouvertes par les assistants (hubs hors création).
     pub probes: HashMap<Address, (Arc<HubHandle>, Instant)>,
-    /// Nombre de clients en mode exclusif (pilotage suspendu).
-    pub pause: usize,
-    /// Périphérique evdev → (description, alias).
-    pub devices: BTreeMap<String, (GamepadDev, String)>,
-    extra: usize,
-    hub_was_connected: HashMap<String, bool>,
-}
-
-impl Core {
-    fn alias_for(&mut self, dev: &GamepadDev) -> String {
-        if let Some(c) = self.engine.as_ref().map(|e| e.creation())
-            && let Some(a) = config_alias(c, dev)
-        {
-            return a;
-        }
-        // Même manette physique déjà vue sous un autre nœud evdev.
-        if let Some(mac) = &dev.mac
-            && let Some((_, a)) = self.devices.values().find(|(d, _)| d.mac.as_ref() == Some(mac))
-        {
-            return a.clone();
-        }
-        self.extra += 1;
-        format!("_{}", self.extra)
-    }
-
-    pub fn paused(&self) -> bool {
-        self.pause > 0
-    }
-}
-
-/// Alias d'une manette selon la création (`mac` prioritaire, sinon `name`).
-pub fn config_alias(c: &Creation, dev: &GamepadDev) -> Option<String> {
-    for (alias, cc) in &c.controllers {
-        if let (Some(m), Some(dm)) = (&cc.mac, &dev.mac)
-            && m.eq_ignore_ascii_case(dm)
-        {
-            return Some(alias.clone());
-        }
-    }
-    c.controllers
-        .iter()
-        .filter(|(_, cc)| cc.kind == ControllerType::Gamepad && cc.mac.is_none())
-        .find(|(_, cc)| cc.name.as_deref() == Some(dev.name.as_str()))
-        .map(|(a, _)| a.clone())
+    /// Pilotage (moteur de mapping, manettes, pause).
+    pub ctl: Control,
 }
 
 pub fn hub_spec(name: &str, h: &config::HubConfig) -> Result<HubSpec> {
@@ -165,7 +123,7 @@ impl Daemon {
         core.issues.clear();
 
         let Some(name) = name else {
-            core.engine = None;
+            core.ctl.set_engine(None);
             core.hubs.clear();
             core.remotes.clear();
             tracing::info!("{}", tr!("aucune création active", "no active creation"));
@@ -176,7 +134,7 @@ impl Daemon {
             Err(e) => {
                 tracing::error!("{e}");
                 core.creation_error = Some(e.to_string());
-                core.engine = None;
+                core.ctl.set_engine(None);
                 core.hubs.clear();
                 core.remotes.clear();
                 return;
@@ -194,7 +152,7 @@ impl Daemon {
             }
             core.creation_error = Some(errors.join(" ; "));
             core.issues = issues;
-            core.engine = None;
+            core.ctl.set_engine(None);
             core.hubs.clear();
             core.remotes.clear();
             return;
@@ -280,16 +238,8 @@ impl Daemon {
                 engine.active_profile().unwrap_or("-")
             )
         );
-        core.engine = Some(engine);
-
-        // Réattribution des alias des manettes déjà connectées.
-        let devs: Vec<GamepadDev> = core.devices.values().map(|(d, _)| d.clone()).collect();
-        core.devices.clear();
-        core.extra = 0;
-        for d in devs {
-            let a = core.alias_for(&d);
-            core.devices.insert(d.path.clone(), (d, a));
-        }
+        // Réattribue aussi les alias des manettes déjà connectées.
+        core.ctl.set_engine(Some(engine));
     }
 
     /// Change de création active et l'enregistre.
@@ -318,9 +268,14 @@ impl Daemon {
         let core = self.core.lock().unwrap();
         let mut controllers = vec![];
         let mut other = vec![];
-        if let Some(e) = &core.engine {
+        if let Some(e) = &core.ctl.engine {
             for (alias, cc) in &e.creation().controllers {
-                let dev = core.devices.values().find(|(_, a)| a == alias).map(|(d, _)| d);
+                let dev = core
+                    .ctl
+                    .devices
+                    .values()
+                    .find(|(_, a)| a == alias)
+                    .map(|(d, _)| d);
                 controllers.push(ControllerStatus {
                     alias: alias.clone(),
                     kind: cc.kind,
@@ -330,7 +285,7 @@ impl Daemon {
                 });
             }
         }
-        for (d, a) in core.devices.values() {
+        for (d, a) in core.ctl.devices.values() {
             if a.starts_with('_') {
                 other.push(format!("{} ({})", d.name, d.mac.as_deref().unwrap_or(&d.path)));
             }
@@ -340,20 +295,23 @@ impl Daemon {
             creation: core.creation.clone(),
             creation_error: core.creation_error.clone(),
             profile: core
+                .ctl
                 .engine
                 .as_ref()
                 .and_then(|e| e.active_profile().map(str::to_owned)),
             profiles: core
+                .ctl
                 .engine
                 .as_ref()
                 .map(|e| e.creation().profiles.keys().cloned().collect())
                 .unwrap_or_default(),
-            paused: core.paused(),
+            paused: core.ctl.paused(),
             hubs: core.hubs.values().map(|h| h.status()).collect(),
             controllers,
             other_gamepads: other,
             issues: core.issues.clone(),
             sequences: core
+                .ctl
                 .engine
                 .as_ref()
                 .map(|e| e.running_sequences())
@@ -365,6 +323,7 @@ impl Daemon {
         let fx = {
             let mut core = self.core.lock().unwrap();
             let e = core
+                .ctl
                 .engine
                 .as_mut()
                 .ok_or_else(|| anyhow!("{}", tr!("aucune création active", "no active creation")))?;
@@ -384,6 +343,7 @@ impl Daemon {
         let fx = {
             let mut core = self.core.lock().unwrap();
             let e = core
+                .ctl
                 .engine
                 .as_mut()
                 .ok_or_else(|| anyhow!("{}", tr!("aucune création active", "no active creation")))?;
@@ -403,7 +363,7 @@ impl Daemon {
 
     pub fn stop_all(&self) {
         let mut core = self.core.lock().unwrap();
-        if let Some(e) = core.engine.as_mut() {
+        if let Some(e) = core.ctl.engine.as_mut() {
             e.stop_all();
         }
     }
@@ -490,6 +450,7 @@ impl Daemon {
             .core
             .lock()
             .unwrap()
+            .ctl
             .devices
             .iter()
             .filter(|(_, (_, a))| !a.starts_with('_'))
@@ -507,59 +468,37 @@ impl Daemon {
         let now = Instant::now();
         match msg {
             InputMsg::Added(dev) => {
-                let mut core = self.core.lock().unwrap();
-                let alias = core.alias_for(&dev);
+                let (name, path) = (dev.name.clone(), dev.path.clone());
+                let alias = self.core.lock().unwrap().ctl.device_added(dev);
                 tracing::info!(
                     "{}",
                     trf!(
-                        "manette « {alias} » : {} ({})",
-                        "controller “{alias}”: {} ({})",
-                        dev.name,
-                        dev.path
+                        "manette « {alias} » : {name} ({path})",
+                        "controller “{alias}”: {name} ({path})"
                     )
                 );
-                core.devices.insert(dev.path.clone(), (dev, alias));
             }
             InputMsg::Event { path, control, value } => {
-                let fx = {
-                    let mut core = self.core.lock().unwrap();
-                    let Some((dev, alias)) = core.devices.get(&path) else {
-                        return;
-                    };
-                    let (alias, device) = (alias.clone(), dev.mac.clone().unwrap_or(path));
-                    let _ = self.input_events.send(ipc::InputEvent {
-                        controller: alias.clone(),
-                        device,
-                        control: control.clone(),
-                        value,
-                    });
-                    if core.paused() {
-                        return;
-                    }
-                    match core.engine.as_mut() {
-                        Some(e) => e.input(&alias, &control, value, now),
-                        None => return,
-                    }
+                let Some(i) = self.core.lock().unwrap().ctl.input(&path, &control, value, now) else {
+                    return;
                 };
-                self.effects(fx);
+                let _ = self.input_events.send(ipc::InputEvent {
+                    controller: i.controller,
+                    device: i.device,
+                    control,
+                    value,
+                });
+                self.effects(i.effects);
             }
             InputMsg::Removed { path } => {
-                let mut core = self.core.lock().unwrap();
-                if let Some((dev, alias)) = core.devices.remove(&path) {
-                    let still = core.devices.values().any(|(_, a)| *a == alias);
-                    if !still {
-                        tracing::warn!(
-                            "{}",
-                            trf!(
-                                "manette « {alias} » perdue ({}) : arrêt de ses canaux",
-                                "controller “{alias}” lost ({}): stopping its channels",
-                                dev.name
-                            )
-                        );
-                        if let Some(e) = core.engine.as_mut() {
-                            e.controller_lost(&alias);
-                        }
-                    }
+                if let Some((alias, name)) = self.core.lock().unwrap().ctl.device_removed(&path) {
+                    tracing::warn!(
+                        "{}",
+                        trf!(
+                            "manette « {alias} » perdue ({name}) : arrêt de ses canaux",
+                            "controller “{alias}” lost ({name}): stopping its channels"
+                        )
+                    );
                 }
             }
         }
@@ -567,78 +506,39 @@ impl Daemon {
 
     fn tick(self: &Arc<Self>) {
         let now = Instant::now();
-        let (fx, lost_hub) = {
+        let t = {
             let mut core = self.core.lock().unwrap();
-            let paused = core.paused();
-            let mut fx = vec![];
-            let mut values = BTreeMap::new();
-            if let Some(e) = core.engine.as_mut() {
-                fx = e.tick(now);
-                values = e.outputs(now);
-                if paused {
-                    values.values_mut().for_each(|v| *v = 0.0);
-                }
-            }
-            let mut per_hub: BTreeMap<String, BTreeMap<String, f32>> = BTreeMap::new();
-            for (c, v) in &values {
-                per_hub
-                    .entry(c.hub.clone())
-                    .or_default()
-                    .insert(c.port.clone(), *v);
-            }
-            for (name, h) in &core.hubs {
-                h.set_targets(per_hub.remove(name).unwrap_or_default());
-            }
-            // Détection des hubs perdus (pour prévenir par vibration).
-            let mut lost = false;
-            let states: Vec<(String, bool)> = core
-                .hubs
-                .iter()
-                .map(|(n, h)| (n.clone(), h.is_connected()))
-                .collect();
-            for (n, c) in states {
-                let was = core.hub_was_connected.insert(n.clone(), c).unwrap_or(false);
-                if was && !c {
-                    lost = true;
-                    // Au retour du hub, ses moteurs repartent de zéro : pas de
-                    // train qui redémarre seul à sa vitesse d'avant.
-                    if let Some(e) = core.engine.as_mut() {
-                        let channels: Vec<_> = e
-                            .channels()
-                            .filter(|(ch, _)| ch.hub == n)
-                            .map(|(ch, _)| ch.clone())
-                            .collect();
-                        e.stop(&channels);
-                        tracing::warn!(
-                            "{}",
-                            trf!(
-                                "hub « {n} » perdu : ses canaux sont remis à zéro",
-                                "hub “{n}” lost: its channels are reset to zero"
-                            )
-                        );
-                    }
-                }
+            let core = &mut *core;
+            let t = core.ctl.tick(now, &core.hubs);
+            for n in &t.lost_hubs {
+                tracing::warn!(
+                    "{}",
+                    trf!(
+                        "hub « {n} » perdu : ses canaux sont remis à zéro",
+                        "hub “{n}” lost: its channels are reset to zero"
+                    )
+                );
             }
             core.probes
                 .retain(|_, (_, used)| used.elapsed() < Duration::from_secs(120));
-
             if self.outputs.receiver_count() > 0 {
                 self.outputs.send_replace(OutputsSnapshot {
                     profile: core
+                        .ctl
                         .engine
                         .as_ref()
                         .and_then(|e| e.active_profile().map(str::to_owned)),
-                    paused,
-                    values: values.into_iter().map(|(c, v)| (c.to_string(), v)).collect(),
+                    paused: core.ctl.paused(),
+                    values: t.values.iter().map(|(c, v)| (c.to_string(), *v)).collect(),
                     inputs: vec![],
                 });
             }
-            (fx, lost)
+            t
         };
-        if lost_hub {
+        if !t.lost_hubs.is_empty() {
             self.rumble_all(Duration::from_millis(600));
         }
-        self.effects(fx);
+        self.effects(t.effects);
     }
 
     /// Boucle principale : entrées + cycle de sortie.
@@ -670,9 +570,7 @@ impl Daemon {
     pub async fn shutdown(&self) {
         let hubs: Vec<Arc<HubHandle>> = {
             let mut core = self.core.lock().unwrap();
-            if let Some(e) = core.engine.as_mut() {
-                e.stop_all();
-            }
+            core.ctl.stop_all();
             core.hubs
                 .values()
                 .cloned()

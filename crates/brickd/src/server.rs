@@ -152,8 +152,8 @@ struct PauseGuard(Arc<Daemon>);
 impl Drop for PauseGuard {
     fn drop(&mut self) {
         let mut c = self.0.core.lock().unwrap();
-        c.pause = c.pause.saturating_sub(1);
-        if c.pause == 0 {
+        c.ctl.pause = c.ctl.pause.saturating_sub(1);
+        if c.ctl.pause == 0 {
             tracing::info!("{}", tr!("pilotage repris", "control resumed"));
         }
     }
@@ -203,7 +203,7 @@ async fn dispatch(d: Arc<Daemon>, req: Request, out: Out) -> Result<Value> {
         }
         method::SEQUENCE_STOP => {
             let mut core = d.core.lock().unwrap();
-            if let Some(e) = core.engine.as_mut() {
+            if let Some(e) = core.ctl.engine.as_mut() {
                 e.stop_sequences(None);
             }
             ok()
@@ -331,7 +331,7 @@ async fn dispatch(d: Arc<Daemon>, req: Request, out: Out) -> Result<Value> {
         method::INPUT_WATCH => {
             let w: ipc::WatchInputs = params(p).unwrap_or_default();
             let _guard = if w.exclusive {
-                d.core.lock().unwrap().pause += 1;
+                d.core.lock().unwrap().ctl.pause += 1;
                 tracing::info!(
                     "{}",
                     tr!(
@@ -417,7 +417,8 @@ fn creation_save(d: &Arc<Daemon>, s: ipc::SaveCreation) -> Result<Value> {
 /// Résout une manette : alias, adresse Bluetooth ou chemin.
 fn resolve_device(d: &Daemon, who: &str) -> Option<String> {
     let core = d.core.lock().unwrap();
-    core.devices
+    core.ctl
+        .devices
         .iter()
         .find(|(p, (dev, a))| {
             *p == who || a == who || dev.mac.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(who))
@@ -604,7 +605,8 @@ pub async fn controller_list(d: &Arc<Daemon>) -> Vec<GamepadInfo> {
     let mut list: Vec<GamepadInfo> = vec![];
     let aliases: HashMap<String, String> = {
         let core = d.core.lock().unwrap();
-        core.devices
+        core.ctl
+            .devices
             .iter()
             .map(|(p, (_, a))| (p.clone(), a.clone()))
             .collect()
@@ -613,6 +615,7 @@ pub async fn controller_list(d: &Arc<Daemon>) -> Vec<GamepadInfo> {
         .core
         .lock()
         .unwrap()
+        .ctl
         .engine
         .as_ref()
         .map(|e| e.creation().clone());

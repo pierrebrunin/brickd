@@ -252,6 +252,15 @@ impl HubHandle {
     }
 }
 
+impl crate::control::HubLink for HubHandle {
+    fn set_targets(&self, t: BTreeMap<String, f32>) {
+        HubHandle::set_targets(self, t)
+    }
+    fn is_connected(&self) -> bool {
+        HubHandle::is_connected(self)
+    }
+}
+
 struct Runner {
     bt: Bt,
     spec: HubSpec,
